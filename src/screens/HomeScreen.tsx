@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Image, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BlurView } from 'expo-blur';
 
@@ -18,11 +18,12 @@ import { XboxConsole, getConsoles, turnOff } from '../xbox/consoles';
 import { InstalledGame, getInstalledGames } from '../xbox/games';
 import { formatLastPlayed } from '../xbox/history';
 import { formatDuration, usePlaytimeMinutes, xboxKey } from '../playtime';
-import { RetroGame, SlotId, cancelDownload, fetchMissingCovers, hasAutoSave, useRetroLibrary } from '../retro/library';
+import { RetroGame, SlotId, cancelDownload, fetchMissingBoxes, fetchMissingCovers, hasAutoSave, useRetroLibrary } from '../retro/library';
 import { systemById } from '../retro/systems';
 import { GameDetailsScreen } from './GameDetailsScreen';
 import { LaunchIssue } from './LaunchIssue';
-import { initPinned, retroArt, useTiles, withArt } from '../tiles';
+import { initPinned, retroArt, retroPoster, useTiles, withArt } from '../tiles';
+import { PosterArt } from '../ui/PosterArt';
 import { RetroDetailsScreen } from './retro/RetroDetailsScreen';
 import { RetroLibraryScreen, RetroTileArt } from './retro/RetroLibraryScreen';
 import { ControllerTestScreen } from './ControllerTestScreen';
@@ -32,6 +33,7 @@ import { QuickMenu, QuickMenuAction } from './QuickMenu';
 import { LicensesScreen } from './LicensesScreen';
 import { Section, SettingsScreen } from './SettingsScreen';
 import { TileEditorScreen } from './TileEditorScreen';
+import { SuccesScreen } from '../succes/entry'; // Module Succès (perso, voir src/succes/README.md)
 
 // Panneaux affichés par-dessus Home (qui reste chargé derrière, flouté).
 type Overlay =
@@ -45,7 +47,8 @@ type Overlay =
   | { name: 'retroDetails'; gameId: string }
   | { name: 'details'; game: InstalledGame }
   | { name: 'editor'; game: InstalledGame; from: 'library' | 'details' }
-  | { name: 'noInternet' }; // LaunchIssue « No internet » (mise à jour du 29/09)
+  | { name: 'noInternet' } // LaunchIssue « No internet » (mise à jour du 29/09)
+  | { name: 'achievements' }; // Module Succès
 
 // Écran Home (design/ecrans/Main.dc.html) : barre du haut, rangée de tuiles, fond du jeu sélectionné,
 // titre, infos, bouton principal. A ouvre l'écran Launch (PlayScreen).
@@ -58,7 +61,17 @@ export type Tile =
   | { kind: 'library'; key: string };
 
 
-const TILE = { width: 128, height: 72, selectedWidth: 160, selectedHeight: 90, gap: 14 };
+// Settings › Tiles › Home layout (maquette « Accueil en jaquettes », validée le 31/10/2026).
+// Classic : tuiles 16:9 ; Shelf : affiches 2:3, même place. lead : tuiles gardées visibles à gauche de la sélection.
+const ROW = {
+  Classic: { width: 128, height: 72, selectedWidth: 160, selectedHeight: 90, gap: 14, lead: 2 },
+  Shelf: { width: 108, height: 162, selectedWidth: 130, selectedHeight: 195, gap: 14, lead: 1 },
+  // Cinema : affiches plus petites ; deux gardées visibles à gauche, comme en Classic (test du 26/11/2026).
+  Cinema: { width: 78, height: 117, selectedWidth: 96, selectedHeight: 144, gap: 12, lead: 2 },
+};
+const CINEMA_LIFT = 6; // affiche sélectionnée soulevée
+// Affiches : léger rebond (la maquette : 300 ms, courbe qui dépasse un peu).
+const POSTER_MOTION = { duration: 300, update: { type: LayoutAnimation.Types.spring, springDamping: 0.82 } };
 
 // Hors ligne (Main.dc.html, Tweak « offline ») : ces tuiles ont besoin de la Xbox, donc d'internet.
 const needsXbox = (tile: Tile | undefined) => tile?.kind === 'game' || tile?.kind === 'home' || tile?.kind === 'library';
@@ -154,6 +167,11 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
     };
   }, [settings.consoleId, online]);
 
+  // Shelf : boîtes des jeux rétro (tuiles verticales), en arrière-plan ; aussi pour les jeux ajoutés ensuite.
+  useEffect(() => {
+    if (online && settings.homeLayout !== 'Classic') fetchMissingBoxes();
+  }, [online, settings.homeLayout, retro.games.length]);
+
   // Premier lancement (ou après « Reset ») : épinglage automatique selon le réglage Auto-pin,
   // annoncé par la notice « Your home is ready » (Main.dc.html, firstRun).
   useEffect(() => {
@@ -185,13 +203,44 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
     { kind: 'library', key: 'library' },
   ];
   const current = tiles[Math.min(selected, tiles.length - 1)];
+  const special: SpecialInfo = {
+    consoleName: xbox?.name ?? null,
+    retroGames: [...retro.games].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)), // derniers joués en tête de l'éventail
+    xboxPosters: (games ?? []).flatMap((g) => withArt(g, tileState).poster ?? []).slice(0, 4),
+    gamesCount: games?.length ?? 0,
+  };
   // « Played here » : temps joué via l'app (src/playtime.ts, option A du 26/09).
   const playedHere = usePlaytimeMinutes(
     current?.kind === 'game' ? xboxKey(current.game.titleId) : current?.kind === 'retroGame' ? `retro:${current.game.id}` : null,
   );
-  const info = describe(current, playedHere, settings.showPlayTime, retro.games.length);
+  const cinema = settings.homeLayout === 'Cinema';
+  const info = describe(current, playedHere, settings.showPlayTime, retro.games.length, cinema);
   const xboxOffline = offline && needsXbox(current);
   const shownError = offline ? null : error;
+  const vertical = settings.homeLayout !== 'Classic'; // Shelf et Cinema : affiches 2:3
+  const rowSize = ROW[settings.homeLayout];
+
+  // Cinema : le fond bouge très lentement tant que Home est au premier plan (prototype : 26 s, 4 %).
+  const drift = useRef(new Animated.Value(0)).current;
+  const drifting = cinema && !settings.reduceMotion && overlay === null;
+  useEffect(() => {
+    if (!drifting) {
+      drift.stopAnimation();
+      return;
+    }
+    const half = { duration: 13000, easing: Easing.inOut(Easing.sin), useNativeDriver: true };
+    const loop = Animated.loop(
+      Animated.sequence([Animated.timing(drift, { ...half, toValue: 1 }), Animated.timing(drift, { ...half, toValue: 0 })]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [drifting]);
+  const driftStyle = {
+    transform: [
+      { scale: drift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] }) },
+      { translateX: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -8] }) },
+    ],
+  };
 
   // Game details (lot 2) : depuis Home, à partir d'une tuile de jeu (bouton « Details » ou View).
   // Jeu rétro épinglé : Retro game details (lot 4).
@@ -205,11 +254,22 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
   function select(index: number) {
     const next = Math.max(0, Math.min(tiles.length - 1, index));
     if (next === selected) return;
-    if (!settings.reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.create(180, 'easeInEaseOut', 'scaleXY'));
+    if (!settings.reduceMotion) {
+      LayoutAnimation.configureNext(settings.homeLayout === 'Classic' ? LayoutAnimation.create(180, 'easeInEaseOut', 'scaleXY') : POSTER_MOTION);
+    }
     setSelected(next);
-    // Garde la tuile sélectionnée visible, avec deux tuiles d'avance à gauche.
-    row.current?.scrollTo({ x: Math.max(0, (next - 2) * (TILE.width + TILE.gap)), animated: true });
+    // Garde la tuile sélectionnée visible, avec deux tuiles (Classic) ou une (Shelf) d'avance à gauche.
+    row.current?.scrollTo({ x: rowScroll(next), animated: true });
   }
+
+  function rowScroll(index: number) {
+    return Math.max(0, (index - rowSize.lead) * (rowSize.width + rowSize.gap));
+  }
+
+  // Mise en page changée (en direct, derrière Settings) : la rangée se recale sur le jeu choisi.
+  useEffect(() => {
+    row.current?.scrollTo({ x: rowScroll(selected), animated: false });
+  }, [settings.homeLayout]);
 
   function activate(tile: Tile) {
     if (tile.kind === 'retro') return setOverlay({ name: 'retro' });
@@ -238,6 +298,7 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
       setXbox({ ...xbox, state: 'asleep', powerState: 'ConnectedStandby' });
     }
     if (action === 'tiles') return setOverlay({ name: 'library' });
+    if (action === 'achievements') return setOverlay({ name: 'achievements' }); // Module Succès
     setOverlay(null); // « Home » ferme le menu
   }
 
@@ -260,11 +321,76 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
     overlay === null,
   );
 
+  const tileView = (tile: Tile, i: number, size: { width: number; height: number }) => (
+    <TileView
+      key={tile.key}
+      tile={tile}
+      selected={i === selected}
+      dimmed={offline && needsXbox(tile) && i !== selected}
+      cinema={cinema ? (i === selected ? 'lifted' : 'rest') : null}
+      vertical={vertical}
+      width={size.width}
+      height={size.height}
+      special={special}
+      onPress={() => (i === selected ? activate(tile) : select(i))}
+    />
+  );
+
+  const infoText = (
+    <>
+      {cinema && info.tag && (
+        <View style={styles.tag}>
+          <Text style={styles.tagText}>{info.tag}</Text>
+        </View>
+      )}
+      <Text style={[styles.title, cinema && styles.cinemaTitle]} numberOfLines={1}>
+        {info.title}
+      </Text>
+      <Text style={[styles.meta, !xboxOffline && shownError && styles.error]} numberOfLines={1}>
+        {xboxOffline ? OFFLINE_META : (shownError ?? info.meta)}
+      </Text>
+    </>
+  );
+
+  const buttons = (
+    <>
+      <View style={styles.mainButtons}>
+        <PrimaryButton label={info.action} onPress={() => current && activate(current)} />
+        {/* Sur une tuile de jeu seulement (pas Console home ni All games) : Details, glyphe View. */}
+        {(current?.kind === 'game' || current?.kind === 'retroGame') && <TonalButton glyph="View" label="Details" onPress={openDetails} />}
+      </View>
+      <MenuHint onPress={() => setOverlay({ name: 'menu' })} />
+    </>
+  );
+
+  const tileRow =
+    games === null ? (
+      <View style={styles.loading}>
+        <ActivityIndicator color={colors.white} />
+      </View>
+    ) : (
+      <ScrollView
+        ref={row}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.row}
+        contentContainerStyle={[styles.rowContent, { gap: rowSize.gap, height: rowSize.selectedHeight + 2 + (cinema ? CINEMA_LIFT : 0) }]}
+      >
+        {tiles.map((tile, i) => tileView(tile, i, i === selected ? { width: rowSize.selectedWidth, height: rowSize.selectedHeight } : rowSize))}
+      </ScrollView>
+    );
+
   return (
     <View style={styles.screen}>
-      <Background tile={settings.artBg ? current : { kind: 'library', key: 'plain' }} />
-      <View style={[StyleSheet.absoluteFill, styles.shadeLeft]} />
-      <View style={[StyleSheet.absoluteFill, styles.shadeBottom]} />
+      {cinema ? (
+        <Animated.View style={[StyleSheet.absoluteFill, driftStyle]}>
+          <Background tile={settings.artBg ? current : { kind: 'library', key: 'plain' }} />
+        </Animated.View>
+      ) : (
+        <Background tile={settings.artBg ? current : { kind: 'library', key: 'plain' }} />
+      )}
+      <View style={[StyleSheet.absoluteFill, cinema ? styles.cinemaShadeLeft : styles.shadeLeft]} />
+      <View style={[StyleSheet.absoluteFill, cinema ? styles.cinemaShadeBottom : styles.shadeBottom]} />
       <View style={styles.shadeTop} />
 
       <View style={styles.content}>
@@ -277,49 +403,23 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
             offline={offline}
           />
         </View>
-        <View style={{ flexGrow: 1 }} />
 
-        {games === null ? (
-          <View style={styles.loading}>
-            <ActivityIndicator color={colors.white} />
-          </View>
+        {cinema ? (
+          // Cinema : le jeu d'abord (titre, infos, boutons sur l'image), la rangée en bas.
+          <>
+            <View style={[styles.info, styles.cinemaInfo]}>{infoText}</View>
+            <View style={styles.actions}>{buttons}</View>
+            <View style={{ flexGrow: 1 }} />
+            {tileRow}
+          </>
         ) : (
-          <ScrollView
-            ref={row}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.row}
-            contentContainerStyle={styles.rowContent}
-          >
-            {tiles.map((tile, i) => (
-              <TileView
-                key={tile.key}
-                tile={tile}
-                selected={i === selected}
-                dimmed={offline && needsXbox(tile) && i !== selected}
-                onPress={() => (i === selected ? activate(tile) : select(i))}
-              />
-            ))}
-          </ScrollView>
+          <>
+            <View style={{ flexGrow: 1 }} />
+            {tileRow}
+            <View style={styles.info}>{infoText}</View>
+            <View style={styles.actions}>{buttons}</View>
+          </>
         )}
-
-        <View style={styles.info}>
-          <Text style={styles.title} numberOfLines={1}>
-            {info.title}
-          </Text>
-          <Text style={[styles.meta, !xboxOffline && shownError && styles.error]} numberOfLines={1}>
-            {xboxOffline ? OFFLINE_META : (shownError ?? info.meta)}
-          </Text>
-        </View>
-
-        <View style={styles.actions}>
-          <View style={styles.mainButtons}>
-            <PrimaryButton label={info.action} onPress={() => current && activate(current)} />
-            {/* Sur une tuile de jeu seulement (pas Console home ni All games) : Details, glyphe View. */}
-            {(current?.kind === 'game' || current?.kind === 'retroGame') && <TonalButton glyph="View" label="Details" onPress={openDetails} />}
-          </View>
-          <MenuHint onPress={() => setOverlay({ name: 'menu' })} />
-        </View>
       </View>
 
       {homeReady && (
@@ -364,6 +464,8 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
       {overlay?.name === 'noInternet' && (
         <LaunchIssue issue="noInternet" onPrimary={() => setOverlay({ name: 'retro' })} onSecondary={() => setOverlay(null)} />
       )}
+      {/* Module Succès : B revient au menu. */}
+      {overlay?.name === 'achievements' && SuccesScreen && <SuccesScreen onClose={() => setOverlay({ name: 'menu', item: 'achievements' })} />}
       {overlay?.name === 'test' && <ControllerTestScreen onExit={() => setOverlay({ name: 'settings', section: 'Controller' })} />}
       {overlay?.name === 'licenses' && <LicensesScreen onExit={() => setOverlay({ name: 'settings', section: 'About' })} />}
       {(overlay?.name === 'library' || (overlay?.name === 'editor' && overlay.from === 'library')) && (
@@ -396,30 +498,32 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
   );
 }
 
-function describe(tile: Tile | undefined, playedHereMinutes: number, showPlayTime: boolean, retroCount: number) {
+// tag : étiquette au-dessus du titre en Cinema (« XBOX », « GAME BOY »…), qui remplace le nom du système dans meta.
+function describe(tile: Tile | undefined, playedHereMinutes: number, showPlayTime: boolean, retroCount: number, cinema = false) {
   if (!tile || tile.kind === 'library') {
-    return { title: 'All games', meta: 'Every game installed on your Xbox · Pin your favorites here', action: 'Open' };
+    return { title: 'All games', meta: 'Every game installed on your Xbox · Pin your favorites here', action: 'Open', tag: null };
   }
   if (tile.kind === 'retro') {
     const count = retroCount === 0 ? 'No games on this iPhone yet' : `${retroCount} game${retroCount > 1 ? 's' : ''} on this iPhone`;
-    return { title: 'Retro', meta: `${count} · Add your own ROMs from Files`, action: 'Open' };
+    return { title: 'Retro', meta: `${count} · Add your own ROMs from Files`, action: 'Open', tag: null };
   }
   if (tile.kind === 'retroGame') {
     // « Super Nintendo · Last played yesterday · 3 h played » ; A = Continue s'il existe une sauvegarde auto.
-    const meta = [systemById(tile.game.system).name];
+    const system = systemById(tile.game.system);
+    const meta = cinema ? [] : [system.name];
     if (tile.game.lastPlayed) meta.push(`Last played ${formatLastPlayed(tile.game.lastPlayed)}`);
     if (showPlayTime && playedHereMinutes > 0) meta.push(`${formatDuration(playedHereMinutes)} played`);
-    return { title: tile.game.name, meta: meta.join(' · '), action: hasAutoSave(tile.game) ? 'Continue' : 'Play' };
+    return { title: tile.game.name, meta: meta.join(' · '), action: hasAutoSave(tile.game) ? 'Continue' : 'Play', tag: system.chip };
   }
   if (tile.kind === 'home') {
-    return { title: 'Console home', meta: "Stream your Xbox's home screen without launching a game", action: 'Stream' };
+    return { title: 'Console home', meta: "Stream your Xbox's home screen without launching a game", action: 'Stream', tag: 'XBOX' };
   }
   // « Last played yesterday · 14 h played » (Main.dc.html, mise à jour du 25/09 : sans « Installed on your Xbox »,
   // mention gardée dans All games et Game details).
   const meta: string[] = [];
   if (tile.game.lastPlayed) meta.push(`Last played ${formatLastPlayed(tile.game.lastPlayed)}`);
   if (showPlayTime && playedHereMinutes > 0) meta.push(`${formatDuration(playedHereMinutes)} played`);
-  return { title: tile.game.name, meta: meta.join(' · '), action: 'Play' };
+  return { title: tile.game.name, meta: meta.join(' · '), action: 'Play', tag: 'XBOX' };
 }
 
 // ---------- Fond plein écran ----------
@@ -462,11 +566,26 @@ function Signal(props: { cx: number; cy: number; radii: number[]; opacities: num
 
 // ---------- Tuiles ----------
 
-function TileView({ tile, selected, dimmed, onPress }: { tile: Tile; selected: boolean; dimmed: boolean; onPress: () => void }) {
+// Ce que montrent les grandes tuiles spéciales en Shelf (libellé, détail, aperçu des jeux).
+type SpecialInfo = { consoleName: string | null; retroGames: RetroGame[]; xboxPosters: string[]; gamesCount: number };
+
+type TileProps = {
+  tile: Tile;
+  selected: boolean;
+  dimmed: boolean;
+  // Cinema : lifted = sélectionnée (soulevée), rest = les autres (atténuées).
+  cinema: 'lifted' | 'rest' | null;
+  vertical: boolean; // Shelf et Cinema : affiche 2:3
+  width: number;
+  height: number;
+  special: SpecialInfo;
+  onPress: () => void;
+};
+
+function TileView({ tile, selected, dimmed, cinema, vertical, width, height, special, onPress }: TileProps) {
   const focusColor = useFocusColor();
-  const width = selected ? TILE.selectedWidth : TILE.width;
-  const height = selected ? TILE.selectedHeight : TILE.height;
   const scale = width / 852; // les dessins du design sont en coordonnées 852 × 393
+  const poster = tile.kind === 'game' ? (tile.game.poster ?? tile.game.tile) : null;
 
   return (
     <Pressable
@@ -474,12 +593,26 @@ function TileView({ tile, selected, dimmed, onPress }: { tile: Tile; selected: b
       style={[
         styles.tile,
         { width, height, boxShadow: selected ? focusRing(focusColor) : '0 6px 16px rgba(0,0,0,0.35)' },
-        (tile.kind === 'library' || tile.kind === 'retro') && styles.libraryTile,
+        !vertical && (tile.kind === 'library' || tile.kind === 'retro') && styles.libraryTile,
+        cinema === 'rest' && { opacity: 0.72 },
+        cinema === 'lifted' && { marginBottom: CINEMA_LIFT },
         dimmed && { opacity: 0.45 },
       ]}
     >
       {tile.kind === 'retroGame' ? (
-        <RetroTileArt game={tile.game} />
+        <RetroTileArt game={tile.game} poster={vertical} />
+      ) : vertical ? (
+        <View style={styles.tileClip}>
+          {tile.kind === 'game' &&
+            (poster ? (
+              <PosterArt uri={poster} />
+            ) : (
+              <Text style={styles.tileName} numberOfLines={3}>
+                {tile.game.name}
+              </Text>
+            ))}
+          {tile.kind !== 'game' && <SpecialPoster kind={tile.kind} width={width} special={special} />}
+        </View>
       ) : (
       <View style={styles.tileClip}>
         {tile.kind === 'game' &&
@@ -520,6 +653,93 @@ function TileView({ tile, selected, dimmed, onPress }: { tile: Tile; selected: b
   );
 }
 
+// Console home, Retro et All games en affiche (maquette du 31/10/2026) : une grande tuile avec une seule icône
+// paraîtrait vide, elles montrent leur nom, un détail et, pour Retro et All games, un aperçu des jeux.
+// Tailles proportionnelles à la largeur de la tuile (84 à 156 pt).
+function SpecialPoster({ kind, width, special }: { kind: 'home' | 'retro' | 'library'; width: number; special: SpecialInfo }) {
+  const tiles = useTiles();
+  const w = width / 100; // 1 % de la largeur
+  const label = { fontSize: Math.max(11, 11 * w), lineHeight: Math.max(13, 13 * w) };
+  const sub = { fontSize: Math.max(10, 9 * w), lineHeight: Math.max(12, 11 * w) };
+  const count = (n: number) => `${n} game${n > 1 ? 's' : ''}`;
+  const text =
+    kind === 'home'
+      ? { title: 'Console home', detail: special.consoleName ?? 'Xbox' }
+      : kind === 'retro'
+        ? { title: 'Retro', detail: special.retroGames.length ? count(special.retroGames.length) : 'Add your games' }
+        : { title: 'All games', detail: special.gamesCount ? count(special.gamesCount) : 'On your Xbox' };
+
+  return (
+    <View style={[StyleSheet.absoluteFill, kind === 'home' ? styles.homePoster : styles.glassPoster]}>
+      {kind === 'home' && (
+        <Signal cx={50 * w} cy={56 * w} radii={[12, 22, 33, 45].map((r) => r * w)} opacities={[0.55, 0.43, 0.31, 0.19]} stroke={1.2} dot={3.4 * w} glow={0} />
+      )}
+
+      {/* Retro : trois jeux en éventail ; sans jeu, la cartouche. */}
+      {kind === 'retro' &&
+        (special.retroGames.length ? (
+          <View style={{ position: 'absolute', left: 50 * w, top: 60 * w }}>
+            {special.retroGames.slice(0, 3).map((game, i, list) => {
+              const offset = i - (list.length - 1) / 2;
+              const art = retroPoster(game, tiles);
+              return (
+                <View
+                  key={game.id}
+                  style={[
+                    styles.miniPoster,
+                    {
+                      width: 46 * w,
+                      height: 69 * w,
+                      left: -23 * w,
+                      top: -34.5 * w,
+                      zIndex: offset === 0 ? 2 : 1,
+                      transform: [{ translateX: offset * 17 * w }, { translateY: Math.abs(offset) * 3 * w }, { rotate: `${offset * 9}deg` }],
+                    },
+                  ]}
+                >
+                  {art.uri && <PosterArt uri={art.uri} crop={!art.box} />}
+                </View>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.specialIcon}>
+            <CartridgeIcon size={Math.max(22, 26 * w)} />
+          </View>
+        ))}
+
+      {/* All games : quatre affiches de la console ; sans affiche, la grille. */}
+      {kind === 'library' &&
+        (special.xboxPosters.length ? (
+          <View style={[styles.posterGrid, { left: 17 * w, right: 17 * w, top: 12 * w, gap: 5 * w }]}>
+            {special.xboxPosters.slice(0, 4).map((uri) => (
+              <View key={uri} style={[styles.miniPoster, { width: 30.5 * w, height: 45.75 * w }]}>
+                <PosterArt uri={uri} />
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.specialIcon}>
+            <View style={styles.libraryIcon}>
+              {[0, 1, 2, 3].map((i) => (
+                <View key={i} style={styles.librarySquare} />
+              ))}
+            </View>
+          </View>
+        ))}
+
+      <View style={[styles.specialText, { padding: 9 * w }]}>
+        <Text style={[styles.specialTitle, label]} numberOfLines={2}>
+          {text.title}
+        </Text>
+        <Text style={[styles.specialDetail, sub]} numberOfLines={1}>
+          {text.detail}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
@@ -531,6 +751,39 @@ const styles = StyleSheet.create({
   },
   shadeBottom: {
     experimental_backgroundImage: 'linear-gradient(0deg, rgba(8,8,10,0.92) 0%, rgba(8,8,10,0.45) 34%, rgba(8,8,10,0) 58%)',
+  },
+  // Cinema : texte en haut à gauche sur l'image, donc gauche plus sombre (prototype du 26/11/2026).
+  cinemaShadeLeft: {
+    experimental_backgroundImage:
+      'linear-gradient(90deg, rgba(10,10,12,0.92) 0%, rgba(10,10,12,0.74) 30%, rgba(10,10,12,0.18) 62%, rgba(10,10,12,0) 80%)',
+  },
+  cinemaShadeBottom: {
+    experimental_backgroundImage: 'linear-gradient(0deg, rgba(10,10,12,0.96) 0%, rgba(10,10,12,0.7) 30%, rgba(10,10,12,0) 58%)',
+  },
+  cinemaInfo: {
+    marginTop: 12,
+  },
+  // Même police que Classic et Shelf (Figtree ExtraBold), plus grande (choix du 26/11/2026).
+  cinemaTitle: {
+    marginTop: 6,
+    fontSize: 34,
+    lineHeight: 40,
+    letterSpacing: -0.5,
+  },
+  // Étiquette de système (règle des tuiles rétro : 10 pt, gras, fond sombre, texte en entier).
+  tag: {
+    alignSelf: 'flex-start',
+    height: 18,
+    paddingHorizontal: 7,
+    borderRadius: 5,
+    justifyContent: 'center',
+    backgroundColor: 'rgba(10,10,12,0.78)',
+  },
+  tagText: {
+    color: colors.white,
+    fontFamily: fonts.extraBold,
+    fontSize: 10,
+    letterSpacing: 0.6,
   },
   // Bandeau du haut : 96 pt, pour que la barre reste lisible sur les images claires (mise à jour du 25/09).
   shadeTop: {
@@ -561,9 +814,7 @@ const styles = StyleSheet.create({
     overflow: 'visible',
   },
   rowContent: {
-    height: 92,
-    alignItems: 'flex-end',
-    gap: TILE.gap,
+    alignItems: 'flex-end', // hauteur : la tuile sélectionnée + l'anneau (Classic 92, Shelf 197)
     paddingHorizontal: layout.sideMargin,
   },
   tile: {
@@ -583,6 +834,53 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
     paddingHorizontal: 8,
+  },
+  homePoster: {
+    experimental_backgroundImage: 'linear-gradient(180deg, #12402A 0%, #06120C 70%)',
+  },
+  glassPoster: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    experimental_backgroundImage: 'linear-gradient(170deg, rgba(48,49,58,0.86) 0%, rgba(22,22,26,0.92) 100%)',
+  },
+  miniPoster: {
+    position: 'absolute',
+    borderRadius: 6,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: colors.tileBackground,
+    boxShadow: '0 4px 10px rgba(0,0,0,0.5)',
+  },
+  posterGrid: {
+    position: 'absolute',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  specialIcon: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: '30%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  specialText: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  specialTitle: {
+    color: colors.white,
+    fontFamily: fonts.bold,
+  },
+  specialDetail: {
+    marginTop: 1,
+    color: colors.textSecondary,
+    fontFamily: fonts.medium,
   },
   libraryTile: {
     backgroundColor: 'rgba(255,255,255,0.07)',

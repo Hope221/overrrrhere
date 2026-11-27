@@ -8,8 +8,9 @@ import { Download, ImportCandidate, RetroGame, SlotId, cancelDownload, candidate
 import { SYSTEMS, SystemId, fileSystem, formatSize, systemById } from '../../retro/systems';
 import { usesMotion } from '../../retro/wii';
 import { useFocusColor } from '../../settings';
-import { retroArt, togglePin, useTiles } from '../../tiles';
+import { retroArt, retroPoster, togglePin, useTiles } from '../../tiles';
 import { ButtonHint } from '../../ui/components';
+import { PosterArt } from '../../ui/PosterArt';
 import { CartridgeIcon, CheckIcon, CloudDownloadIcon, CloudIcon, MotionIcon } from '../../ui/icons';
 import { useInput } from '../../ui/input';
 import { colors, focusRing, fonts, layout } from '../../ui/theme';
@@ -363,15 +364,22 @@ function gameStatus(game: RetroGame, pinned: boolean, download: Download | null)
 // Jeu du dossier iCloud pas encore sur l'iPhone : nuage avec flèche en haut à droite (sauf s'il est épinglé :
 // la coche prend la place), voile « Downloading » et barre qui défile pendant son téléchargement.
 // motion : icône « Motion controls » en bas à droite (bibliothèque Retro seulement, RetroLibrary.dc.html).
-export function RetroTileArt({ game, image, pinned = false, motion = false }: { game: RetroGame; image?: string | null; pinned?: boolean; motion?: boolean }) {
+// poster : tuile verticale de Home (Shelf) : la boîte entière, sinon l'écran-titre recadré.
+export function RetroTileArt({ game, image, pinned = false, motion = false, poster = false }: { game: RetroGame; image?: string | null; pinned?: boolean; motion?: boolean; poster?: boolean }) {
   const tiles = useTiles();
   const { download } = useRetroLibrary();
   const downloading = download?.id === game.id && !download.error;
-  const art = image ?? retroArt(game, tiles).tile; // image choisie dans Edit tile, sinon la jaquette
+  const vertical = poster ? retroPoster(game, tiles) : null;
+  const art = image ?? vertical?.uri ?? retroArt(game, tiles).tile; // image choisie dans Edit tile, sinon la jaquette
   const inCloud = !!game.cloud && !game.onDevice && !downloading && !pinned;
   return (
     <View style={styles.tileClip}>
-      {art ? (
+      {art && vertical ? (
+        <>
+          <PosterArt uri={art} crop={!image && !vertical.box} />
+          <View style={styles.posterFade} />
+        </>
+      ) : art ? (
         <Image source={{ uri: art }} style={StyleSheet.absoluteFill} resizeMode="cover" />
       ) : (
         <View style={styles.noCover}>
@@ -610,6 +618,15 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     fontSize: 12,
     lineHeight: 15,
+  },
+  // Tuile verticale : léger dégradé en bas pour que l'étiquette se détache.
+  posterFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '34%',
+    experimental_backgroundImage: 'linear-gradient(0deg, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0) 100%)',
   },
   // Étiquette du système : 10 pt, gras, fond rgba(10,10,12,0.78), texte en entier.
   chip: {

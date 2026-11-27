@@ -100,16 +100,25 @@ export function pinnedGames(games: InstalledGame[], tiles: TilesState): Installe
   return (tiles.pinned ?? []).map((id) => games.find((g) => g.titleId === id)).filter((g): g is InstalledGame => !!g);
 }
 
-// Le jeu avec ses images personnalisées à la place des visuels Xbox.
+// Le jeu avec ses images personnalisées à la place des visuels Xbox (l'image de tuile choisie sert aussi d'affiche).
 export function withArt(game: InstalledGame, tiles: TilesState): InstalledGame {
   const custom = tiles.custom[game.titleId];
-  return custom ? { ...game, tile: custom.tile ?? game.tile, background: custom.background ?? game.background } : game;
+  if (!custom) return game;
+  return { ...game, tile: custom.tile ?? game.tile, poster: custom.tile ?? game.poster, background: custom.background ?? game.background };
 }
 
 // Images d'un jeu rétro : celles choisies dans Edit tile, sinon la jaquette.
 export function retroArt(game: RetroGame, tiles: TilesState): { tile: string | null; background: string | null } {
   const custom = tiles.custom[game.id];
   return { tile: custom?.tile ?? game.cover, background: custom?.background ?? game.cover };
+}
+
+// Tuile verticale d'un jeu rétro (Shelf) : l'image choisie, sinon la boîte, sinon l'écran-titre (box : false).
+export function retroPoster(game: RetroGame, tiles: TilesState): { uri: string | null; box: boolean } {
+  const custom = tiles.custom[game.id]?.tile;
+  if (custom) return { uri: custom, box: true }; // image choisie : montrée entière, comme une boîte
+  if (game.box) return { uri: game.box, box: true };
+  return { uri: game.cover, box: false };
 }
 
 // Enregistre les images choisies (null = revenir au visuel d'origine : Xbox ou jaquette rétro).

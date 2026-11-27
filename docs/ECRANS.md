@@ -44,6 +44,7 @@ Dernière étape, avec ou sans Xbox (« Continue without Xbox » y mène aussi).
 - Sous la rangée : titre, ligne d'infos (« Last played yesterday · 14 h played »), bouton Play (« Continue » pour un jeu rétro avec sauvegarde auto) et, sur un jeu, bouton secondaire « Details » avec le glyphe View.
 - Dégradé du haut renforcé pour la lisibilité sur les images claires.
 - Premier lancement uniquement : notice « Your home is ready » (jeux récents épinglés automatiquement).
+- **Home layout** (Settings › Tiles, maquette `AccueilJaquettes.html` validée le 31/10/2026) : **Classic** (par défaut, tuiles 16:9 de 128 × 72, 160 × 90 sélectionnée) ou **Shelf** (affiches 2:3 de 108 × 162, 130 × 195 sélectionnée, même place pour le titre et les boutons). En Shelf : Xbox = image « Poster » du catalogue (sinon BoxArt) ; rétro = boîte de libretro-thumbnails (Named_Boxarts), sinon écran-titre recadré ; toute image qui n'est pas en 2:3 est montrée entière sur sa version floutée ; Console home, Retro et All games portent leur nom et un détail. Seul Home change. (Showcase, grande affiche à gauche, essayé puis retiré le 31/10/2026.) Troisième choix **Cinema** (prototype « Accueil Cinéma » validé le 26/11/2026, https://claude.ai/artifact/3A8bL7QLDTFxg2fz2FPh7m) : étiquette de système (XBOX, GAME BOY…), titre en Figtree ExtraBold 34 pt (même police que Classic et Shelf), infos et boutons **en haut à gauche** sur l'image ; rangée d'affiches en bas, 78 × 117 (96 × 144 sélectionnée, soulevée de 6 pt), deux affiches gardées visibles à gauche, les autres atténuées ; dégradé gauche renforcé ; fond qui bouge très lentement (sauf Reduce motion).
 **Manette :** gauche / droite = tuile ; A = Play / Continue / Stream / Open ; View = Details ; Menu = menu rapide.
 
 ### Game details — `GameDetails.dc.html`
@@ -81,7 +82,7 @@ Panneau à gauche sur l'accueil flouté : Home, Manage tiles, Settings, Controll
 - **Xbox & Remote Play** : console + Change, Check Wi-Fi before playing, Put Xbox to sleep when I quit, Sign out of Microsoft
 - **Retro** : pilule « Manage ROMs » à droite du titre (maquette du 29/09) ; Auto-save when I quit, Screen (Sharp / Smooth / CRT), Picture size (Original / Fill screen), Internal resolution (1× / 2× / 3×, sous-titre « Wii, GameCube, 3DS up to 2× · Uses more battery » ; la liste défile pour suivre la ligne choisie), DS screen layout (Side by side / Stacked / Focus : disposition avec la manette, DS et 3DS ; avec les contrôles tactiles, toujours Stacked), ROM folder
 - **Appearance** : Focus color (blanc / vert / orange), Game art in the background, Reduce motion, 24-hour clock
-- **Tiles** : Auto-pin recently played games, Show play time on home, Show the Console home tile, Manage pinned games
+- **Tiles** : Home layout (Classic / Shelf), Auto-pin recently played games, Show play time on home, Show the Console home tile, Manage pinned games
 - **Sound** : Interface sounds, Chime when your game is ready, Volume (Low / Medium / High)
 - **About** : logo, « Version 1.0 · Free and open source », Show the welcome again, Open-source licenses, Privacy & support (lien vers le site, affiché dès qu'il existe), Reset overrrrhere (« Erases everything on this iPhone » ; confirmation, Cancel par défaut ; efface réglages, épinglages, temps joué, connexion Microsoft, jeux rétro et leurs sauvegardes, lien du dossier iCloud — jamais le dossier lui-même —, puis retour au Welcome, décision du 09/10/2026) ; en bas : « Not affiliated with Microsoft. Xbox is a trademark of Microsoft. No games included. » (maquette « About et licences » du 08/10/2026 : https://claude.ai/artifact/PEGFGPpidWvLebc1J3wa5g)
 
@@ -99,7 +100,7 @@ Grille 4 colonnes des jeux installés, coche blanche sur les jeux épinglés. So
 **Manette :** A Play ; Y Pin / Unpin ; X Edit tile ; B Back.
 
 ### Edit tile — `TileEditor.dc.html`
-Fenêtre : aperçu de la tuile et du fond ; Tile image, Background image (depuis Photos), Position on home, Reset to Xbox art.
+Fenêtre : aperçu de la tuile et du fond ; Tile image, Background image (depuis Photos), Position on home, Reset to Xbox art. Home en Shelf : aperçu vertical 120 × 180, la tuile choisie sert aussi d'affiche.
 **Manette :** A Save ; B Cancel.
 
 ## 6. Rétro

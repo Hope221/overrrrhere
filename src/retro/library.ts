@@ -27,6 +27,10 @@ export type RetroGame = {
   lastPlayed: number | null;
   cover: string | null; // image trouvée dans libretro-thumbnails (uri locale, retrouvée à chaque lancement)
   noCover?: boolean; // libretro-thumbnails n'a vraiment aucune image pour ce jeu : plus recherchée
+  // Home en Shelf (maquette « Accueil en jaquettes », 31/10/2026) : la boîte du jeu, à part (box.png),
+  // pour les tuiles verticales. cover reste l'image de Classic, du fond et de la bibliothèque.
+  box?: string | null;
+  noBox?: boolean; // aucune boîte : la tuile verticale montre l'écran-titre recadré
   cloud?: string; // jeu du dossier de ROM : chemin relatif dans ce dossier
   onDevice?: boolean; // jeu du dossier : déjà téléchargé sur l'iPhone
   wii?: WiiChoice; // Wii : réglages choisis dans « Wii options » (WiiMenu.dc.html), pour ce jeu
@@ -92,21 +96,22 @@ export async function loadRetroLibrary() {
     return {
       ...g,
       name: cleanTitle(nkit ? g.name.replace(/\.nkit$/i, '') : g.name),
-      cover: localCover(g.id),
+      cover: localArt(g.id, 'cover.png'),
       noCover: nkit ? undefined : g.noCover,
+      box: localArt(g.id, 'box.png'),
     };
   });
-  if (repaired.some((g, i) => g.name !== games[i].name || g.cover !== games[i].cover)) {
+  if (repaired.some((g, i) => g.name !== games[i].name || g.cover !== games[i].cover || g.box !== games[i].box)) {
     games = repaired;
     persist();
   }
   emit();
 }
 
-// Jaquette déjà téléchargée dans le dossier du jeu (adresse recalculée, jamais celle d'un ancien lancement).
-function localCover(id: string): string | null {
+// Jaquette ou boîte déjà téléchargée dans le dossier du jeu (adresse recalculée, jamais celle d'un ancien lancement).
+function localArt(id: string, name: 'cover.png' | 'box.png'): string | null {
   try {
-    const file = new File(gameFolder(id), 'cover.png');
+    const file = new File(gameFolder(id), name);
     return file.exists ? file.uri : null;
   } catch {
     return null;
@@ -178,15 +183,16 @@ const THUMBNAILS = 'https://thumbnails.libretro.com';
 const KINDS = ['Named_Titles', 'Named_Boxarts'];
 
 // null : aucune image pour ce jeu ; undefined : serveur injoignable (pas de réseau), on réessaiera.
-export async function findCover(system: RetroSystem, fileName: string): Promise<string | null | undefined> {
+// kinds : ['Named_Boxarts'] pour la boîte seule (tuiles verticales).
+export async function findCover(system: RetroSystem, fileName: string, kinds = KINDS): Promise<string | null | undefined> {
   const base = fileBaseName(fileName).replace(/[&*/:`<>?\\|"]/g, '_');
   const folderUrl = (kind: string) => `${THUMBNAILS}/${encodeURIComponent(system.thumbnails)}/${kind}/`;
-  for (const kind of KINDS) {
+  for (const kind of kinds) {
     const cover = await downloadCover(folderUrl(kind) + encodeURIComponent(base) + '.png');
     if (cover) return cover;
   }
   let reached = false;
-  for (const kind of KINDS) {
+  for (const kind of kinds) {
     const names = await thumbnailNames(folderUrl(kind));
     if (names.length > 0) reached = true;
     const match = closestName(base, names);
@@ -562,7 +568,8 @@ async function scanRomFolder() {
               size: file.size,
               addedAt: Date.now(),
               lastPlayed: null,
-              cover: localCover(id), // déjà trouvée s'il revient (dossier rechoisi)
+              cover: localArt(id, 'cover.png'), // déjà trouvées s'il revient (dossier rechoisi)
+              box: localArt(id, 'box.png'),
               cloud: file.path,
               onDevice: file.local,
             },
@@ -601,40 +608,59 @@ function syncFolderSaves() {
 // lecture du dossier et au retour d'internet. 4 jeux à la fois ; épinglés d'abord (ordre de Home), puis les
 // derniers joués, puis les autres. Un jeu raté n'arrête pas les suivants : seulement l'absence d'internet, ou
 // 10 échecs d'affilée (serveur libretro en panne). Les jeux ratés sont réessayés la fois suivante.
+// Même travail pour les boîtes (box.png), demandées seulement quand Home est en Shelf.
 const COVER_WORKERS = 4;
 const MAX_COVER_FAILURES = 10;
-let coverWork: Promise<void> | null = null;
-let coverAgain = false; // demandée pendant une recherche (dossier relu, internet revenu) : nouvelle passe ensuite
+
+type Art = 'cover' | 'box';
+const ART: Record<Art, { kinds: string[]; file: 'cover.png' | 'box.png'; done: (g: RetroGame) => boolean }> = {
+  cover: { kinds: KINDS, file: 'cover.png', done: (g) => !!g.cover || !!g.noCover },
+  box: { kinds: ['Named_Boxarts'], file: 'box.png', done: (g) => !!g.box || !!g.noBox },
+};
+// again : demandée pendant une recherche (dossier relu, internet revenu) : nouvelle passe ensuite
+const artWork: Record<Art, { running: Promise<void> | null; again: boolean }> = {
+  cover: { running: null, again: false },
+  box: { running: null, again: false },
+};
 
 export function fetchMissingCovers() {
-  if (coverWork) {
-    coverAgain = true;
+  fetchMissing('cover');
+}
+
+export function fetchMissingBoxes() {
+  fetchMissing('box');
+}
+
+function fetchMissing(art: Art) {
+  const work = artWork[art];
+  if (work.running) {
+    work.again = true;
     return;
   }
-  coverWork = (async () => {
+  work.running = (async () => {
     try {
       let stopped = false;
       do {
-        coverAgain = false;
-        stopped = await coverPass();
-      } while (coverAgain && !stopped);
+        work.again = false;
+        stopped = await coverPass(art);
+      } while (work.again && !stopped);
     } finally {
-      coverWork = null;
+      work.running = null;
     }
   })();
 }
 
 // Une passe sur les jeux sans jaquette (ceux ajoutés pendant la passe compris). true : arrêtée en cours.
-async function coverPass(): Promise<boolean> {
+async function coverPass(art: Art): Promise<boolean> {
   const tried = new Set<string>();
   let failures = 0;
   let stopped = false;
   const worker = async () => {
     while (!stopped) {
-      const game = nextMissingCover(tried);
+      const game = nextMissingCover(tried, art);
       if (!game) return;
       tried.add(game.id);
-      const result = await attachCover(game).catch(() => 'failed' as const);
+      const result = await attachCover(game, art).catch(() => 'failed' as const);
       if (result !== 'failed') {
         failures = 0;
         continue;
@@ -647,7 +673,7 @@ async function coverPass(): Promise<boolean> {
   return stopped;
 }
 
-function nextMissingCover(tried: Set<string>): RetroGame | undefined {
+function nextMissingCover(tried: Set<string>, art: Art): RetroGame | undefined {
   const pinned = pinnedIds();
   const rank = (g: RetroGame) => {
     const position = pinned.indexOf(g.id);
@@ -655,7 +681,7 @@ function nextMissingCover(tried: Set<string>): RetroGame | undefined {
   };
   let best: RetroGame | undefined;
   for (const game of games) {
-    if (game.cover || game.noCover || tried.has(game.id)) continue;
+    if (ART[art].done(game) || tried.has(game.id)) continue;
     if (
       !best ||
       rank(game) < rank(best) ||
@@ -677,28 +703,29 @@ async function hasInternet(): Promise<boolean> {
   }
 }
 
-async function attachCover(game: RetroGame): Promise<'found' | 'none' | 'failed'> {
-  const cover = await findCover(systemById(game.system), game.original);
+async function attachCover(game: RetroGame, art: Art): Promise<'found' | 'none' | 'failed'> {
+  const cover = await findCover(systemById(game.system), game.original, ART[art].kinds);
   if (cover === undefined) return 'failed';
   if (!games.some((g) => g.id === game.id)) {
     if (cover) deleteQuietly(new File(cover)); // retiré entre-temps (dossier changé)
     return 'none';
   }
   if (cover === null) {
-    games = games.map((g) => (g.id === game.id ? { ...g, noCover: true } : g));
+    games = games.map((g) => (g.id === game.id ? { ...g, ...(art === 'cover' ? { noCover: true } : { noBox: true }) } : g));
     persist();
+    if (art === 'box') emit(); // la tuile verticale passe à l'écran-titre recadré
     return 'none';
   }
   const directory = gameFolder(game.id);
   directory.create({ intermediates: true, idempotent: true });
-  const destination = new File(directory, 'cover.png');
+  const destination = new File(directory, ART[art].file);
   try {
     if (destination.exists) destination.delete();
     await new File(cover).move(destination);
   } catch {
     return 'none';
   }
-  games = games.map((g) => (g.id === game.id ? { ...g, cover: destination.uri } : g));
+  games = games.map((g) => (g.id === game.id ? { ...g, [art]: destination.uri } : g));
   persist();
   emit();
   return 'found';

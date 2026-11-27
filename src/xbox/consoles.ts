@@ -61,20 +61,27 @@ export function turnOff(consoleId: string) {
   return sendCommand(consoleId, 'Power', 'TurnOff');
 }
 
-// Réveille la console si besoin et attend qu'elle soit allumée (60 s au plus).
+// Réveille la console si besoin et attend qu'elle soit allumée (60 s au plus, commande renvoyée toutes les 20 s).
 // Renvoie false si elle n'est pas signalée allumée à temps : on tente quand même la suite.
 export async function ensureAwake(consoleId: string, onStatus?: (text: string) => void): Promise<boolean> {
   const current = (await getConsoles()).find((c) => c.id === consoleId);
   if (current?.state === 'on') return true;
 
   onStatus?.('Réveil de la console…');
-  await wakeUp(consoleId);
+  const sendWakeUp = () => wakeUp(consoleId).catch((e) => console.warn('[Réveil] commande refusée :', e instanceof Error ? e.message : e));
+  await sendWakeUp();
 
   const deadline = Date.now() + 60_000;
+  let nextWakeUp = Date.now() + 20_000;
   while (Date.now() < deadline) {
     await sleep(3000);
-    const latest = (await getConsoles()).find((c) => c.id === consoleId);
+    // Une coupure réseau pendant l'attente n'interrompt pas le réveil.
+    const latest = (await getConsoles().catch(() => [] as XboxConsole[])).find((c) => c.id === consoleId);
     if (latest?.state === 'on') return true;
+    if (Date.now() >= nextWakeUp) {
+      nextWakeUp += 20_000;
+      await sendWakeUp();
+    }
   }
   return false;
 }

@@ -104,14 +104,15 @@ export function Wordmark({ size = 20 }: { size?: number }) {
 export function MenuHint({ onPress }: { onPress?: () => void }) {
   return (
     <Pressable onPress={onPress} style={styles.hint}>
-      <View style={styles.hintCircle}>
+      {/* Ombre légère : reste lisible sur les images claires de l'accueil (27/11/2026). */}
+      <View style={[styles.hintCircle, styles.menuShadow]}>
         <View style={styles.menuLines}>
           <View style={styles.menuLine} />
           <View style={styles.menuLine} />
           <View style={styles.menuLine} />
         </View>
       </View>
-      <Text style={styles.hintLabel}>Menu</Text>
+      <Text style={[styles.hintLabel, styles.menuLabelShadow]}>Menu</Text>
     </Pressable>
   );
 }
@@ -225,6 +226,17 @@ const styles = StyleSheet.create({
   },
   menuLines: {
     gap: 1.5,
+  },
+  menuShadow: {
+    shadowColor: '#000',
+    shadowOpacity: 0.6,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  menuLabelShadow: {
+    textShadowColor: 'rgba(0,0,0,0.7)',
+    textShadowRadius: 4,
+    textShadowOffset: { width: 0, height: 1 },
   },
   menuLine: {
     width: 7,

@@ -4,8 +4,9 @@ import { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { RetroGame } from '../retro/library';
-import { useFocusColor } from '../settings';
+import { useFocusColor, useSettings } from '../settings';
 import { movePinned, saveArt, useTiles } from '../tiles';
+import { PosterArt } from '../ui/PosterArt';
 import { PrimaryButton, SecondaryButton } from '../ui/components';
 import { useInput } from '../ui/input';
 import { colors, fonts } from '../ui/theme';
@@ -22,7 +23,11 @@ export function TileEditorScreen({ game, onClose }: { game: InstalledGame | Retr
   const focusColor = useFocusColor();
   const isXbox = 'titleId' in game;
   const id = isXbox ? game.titleId : game.id;
-  const original = isXbox ? { tile: game.tile, background: game.background } : { tile: game.cover, background: game.cover };
+  // poster : tuile verticale (Home en Shelf) ; crop : écran-titre rétro recadré, faute de boîte.
+  const original = isXbox
+    ? { tile: game.tile, background: game.background, poster: game.poster ?? game.tile, crop: false }
+    : { tile: game.cover, background: game.cover, poster: game.box ?? game.cover, crop: !game.box };
+  const vertical = useSettings().homeLayout !== 'Classic'; // aperçu en affiche, comme sur Home
   const custom = tiles.custom[id] ?? {};
   const pinned = tiles.pinned ?? [];
   const isPinned = pinned.includes(id);
@@ -97,11 +102,17 @@ export function TileEditorScreen({ game, onClose }: { game: InstalledGame | Retr
           <BlurView intensity={60} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(24,24,28,0.9)' }]} />
 
-          <View style={styles.previews}>
-            <View style={styles.tilePreview}>
-              {(tile ?? original.tile) && <Image source={{ uri: tile ?? original.tile! }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-            </View>
-            <View style={styles.backgroundLine}>
+          <View style={[styles.previews, vertical && styles.previewsVertical]}>
+            {vertical ? (
+              <View style={[styles.tilePreview, styles.posterPreview]}>
+                {(tile ?? original.poster) && <PosterArt uri={tile ?? original.poster!} crop={!tile && original.crop} />}
+              </View>
+            ) : (
+              <View style={styles.tilePreview}>
+                {(tile ?? original.tile) && <Image source={{ uri: tile ?? original.tile! }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+              </View>
+            )}
+            <View style={[styles.backgroundLine, vertical && styles.backgroundLineVertical]}>
               <View style={styles.backgroundPreview}>
                 {(background ?? original.background) && (
                   <Image source={{ uri: background ?? original.background! }} style={StyleSheet.absoluteFill} resizeMode="cover" />
@@ -167,10 +178,26 @@ const styles = StyleSheet.create({
     backgroundColor: colors.tileBackground,
     boxShadow: '0 0 0 2px #18181C, 0 0 0 4px #FFFFFF',
   },
+  // Shelf : l'affiche (120 × 180) à gauche, l'aperçu du fond et sa légende à droite.
+  previewsVertical: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8, // 120 + 8 + 96 = 224
+  },
+  posterPreview: {
+    width: 120,
+    height: 180,
+  },
   backgroundLine: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  backgroundLineVertical: {
+    flex: 1,
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 8,
   },
   backgroundPreview: {
     width: 96,

@@ -2,6 +2,7 @@ import { BlurView } from 'expo-blur';
 import { ReactElement, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { succesMenuItem } from '../succes/entry'; // Module Succès (perso, voir src/succes/README.md)
 import { ButtonHint } from '../ui/components';
 import { useBattery, useClock } from '../ui/device';
 import { GearIcon, GridIcon, HomeIcon, MenuControllerIcon, SleepIcon } from '../ui/icons';
@@ -11,11 +12,12 @@ import { colors, fonts, layout } from '../ui/theme';
 // Menu rapide (design/ecrans/Menu.dc.html) : panneau à gauche sur l'accueil flouté.
 // Haut / bas pour choisir, A pour valider, B pour fermer.
 
-export type QuickMenuAction = 'home' | 'tiles' | 'settings' | 'controller' | 'sleep';
+export type QuickMenuAction = 'home' | 'tiles' | 'settings' | 'controller' | 'sleep' | 'achievements';
 
 const ITEMS: { action: QuickMenuAction; label: string; Icon: (props: { color: string }) => ReactElement }[] = [
   { action: 'home', label: 'Home', Icon: HomeIcon },
   { action: 'tiles', label: 'Manage tiles', Icon: GridIcon },
+  ...(succesMenuItem ? [succesMenuItem] : []), // Module Succès
   { action: 'settings', label: 'Settings', Icon: GearIcon },
   { action: 'controller', label: 'Controller', Icon: MenuControllerIcon },
   { action: 'sleep', label: 'Put Xbox to sleep', Icon: SleepIcon },

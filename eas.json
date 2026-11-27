@@ -7,10 +7,18 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_SUCCES": "1",
+        "EXPO_PUBLIC_STREAM_DIAG": "1"
+      }
     },
     "preview": {
-      "distribution": "internal"
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_SUCCES": "1",
+        "EXPO_PUBLIC_STREAM_DIAG": "1"
+      }
     },
     "production": {
       "autoIncrement": true

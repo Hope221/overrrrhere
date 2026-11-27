@@ -11,7 +11,8 @@ import { colors, fonts, layout } from '../ui/theme';
 // Launch problem (design/ecrans/LaunchIssue.dc.html), 5 variantes.
 // « No internet » (mise à jour du 29/09) : ouvert par Home quand un jeu Xbox est lancé hors ligne.
 
-export type Issue = 'noInternet' | 'wifi' | 'offline' | 'signedOut' | 'dropped';
+// « unreachable » (27/11/2026) : Microsoft ne joint pas la Xbox (erreur WNS), après 2 nouveaux essais automatiques.
+export type Issue = 'noInternet' | 'wifi' | 'offline' | 'unreachable' | 'signedOut' | 'dropped';
 
 const CONTENT: Record<Issue, { title: string; text: string; primary: string; secondary?: { glyph: 'X' | 'B'; label: string } }> = {
   noInternet: {
@@ -29,6 +30,12 @@ const CONTENT: Record<Issue, { title: string; text: string; primary: string; sec
   offline: {
     title: "Your Xbox isn't reachable",
     text: "Check that it's plugged in and online, and that its power mode is set to Sleep so it can wake up remotely.",
+    primary: 'Try again',
+    secondary: { glyph: 'B', label: 'Go back' },
+  },
+  unreachable: {
+    title: "Microsoft can't reach your Xbox",
+    text: 'This is on their side. Try again in a few minutes, or restart your Xbox.',
     primary: 'Try again',
     secondary: { glyph: 'B', label: 'Go back' },
   },
@@ -50,9 +57,10 @@ type Props = {
   backdrop?: ReactNode; // ce qu'il y a derrière (flouté) ; sinon fond sombre
   onPrimary: () => void;
   onSecondary?: () => void;
+  detail?: string | null; // vraie raison de l'échec : builds de test seulement (STREAM_DIAG, PlayScreen)
 };
 
-export function LaunchIssue({ issue, backdrop, onPrimary, onSecondary }: Props) {
+export function LaunchIssue({ issue, backdrop, onPrimary, onSecondary, detail }: Props) {
   const content = CONTENT[issue];
 
   useInput((button) => {
@@ -80,6 +88,12 @@ export function LaunchIssue({ issue, backdrop, onPrimary, onSecondary }: Props) 
           {content.secondary && <SecondaryButton glyph={content.secondary.glyph} label={content.secondary.label} onPress={onSecondary} />}
         </View>
       </View>
+
+      {detail && (
+        <Text style={styles.detail} numberOfLines={3}>
+          {detail}
+        </Text>
+      )}
     </View>
   );
 }
@@ -87,13 +101,15 @@ export function LaunchIssue({ issue, backdrop, onPrimary, onSecondary }: Props) 
 // Icônes 26 pt de la maquette : Wi-Fi barré (No internet et No Wi-Fi), alimentation, personne, reconnexion.
 function IssueIcon({ issue }: { issue: Issue }) {
   if (issue === 'noInternet' || issue === 'wifi') return <WifiOffIcon size={26} strokeWidth={1.7} />;
+  const power = (
+    <>
+      <Path d="M12 3v8" />
+      <Path d="M6.6 6.6a8 8 0 1 0 10.8 0" />
+    </>
+  );
   const paths: Record<Exclude<Issue, 'noInternet' | 'wifi'>, ReactNode> = {
-    offline: (
-      <>
-        <Path d="M12 3v8" />
-        <Path d="M6.6 6.6a8 8 0 1 0 10.8 0" />
-      </>
-    ),
+    offline: power,
+    unreachable: power,
     signedOut: (
       <>
         <Circle cx={12} cy={8} r={4} />
@@ -162,5 +178,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+  },
+  detail: {
+    position: 'absolute',
+    left: layout.sideMargin,
+    right: layout.sideMargin,
+    bottom: 8,
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 11,
+    lineHeight: 14,
+    textAlign: 'center',
   },
 });

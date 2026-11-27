@@ -365,6 +365,14 @@ function parseTeredo(address: string): { ip: string; port: number } | null {
   return { ip: client.join('.'), port };
 }
 
+// Types d'adresses données par la console, sans les adresses elles-mêmes (ligne partagée en capture d'écran).
+export function describeCandidates(candidates: IceCandidate[]) {
+  const addresses = candidates.map((c) => c.candidate?.split(' ')[4] ?? '').filter(Boolean);
+  const local = addresses.filter((a) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a)).length;
+  const teredo = addresses.filter((a) => a.startsWith('2001')).length;
+  return `adresses console : local ${local}, Teredo ${teredo}, autres ${addresses.length - local - teredo}`;
+}
+
 // Texte <-> octets UTF-8, sans dépendre de TextEncoder/TextDecoder.
 function encodeUtf8(text: string): Uint8Array {
   const bytes: number[] = [];

@@ -1,0 +1,3 @@
+# Outils internes (skills Claude Code) : jamais dans la copie publique faite avec git archive
+/.claude export-ignore
+/.claude/** export-ignore

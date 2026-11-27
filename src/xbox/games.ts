@@ -14,6 +14,9 @@ export type InstalledGame = {
   productId: string | null; // identifiant Store, nécessaire pour lancer le jeu et trouver ses visuels
   name: string;
   tile: string | null; // image 16:9 avec titre (TitledHeroArt)
+  // Home en Shelf (31/10/2026) : affiche verticale 2:3 (Poster, 1440 × 2160), sinon la boîte carrée.
+  // Absente des données gardées avant cette mise à jour : la tuile prend alors l'image 16:9 sur son flou.
+  poster?: string | null;
   background: string | null; // image 16:9 sans titre (SuperHeroArt)
   lastPlayed: number; // horodatage, 0 si jamais
   // Game details (lot 2) : null si la donnée manque (le bloc est alors masqué).
@@ -38,6 +41,7 @@ export async function getInstalledGames(consoleId: string): Promise<InstalledGam
       productId: app.oneStoreProductId ?? null,
       name: app.name ?? 'Jeu',
       tile: null,
+      poster: null,
       background: null,
       lastPlayed: app.lastActiveTime ? Date.parse(app.lastActiveTime) : 0,
       publisher: null,
@@ -80,6 +84,7 @@ async function addCatalogInfo(games: InstalledGame[]) {
       const images: { ImagePurpose: string; Uri: string }[] = localized.Images ?? [];
       if (!game) continue;
       game.tile = image(images, 'TitledHeroArt', 480) ?? image(images, 'BoxArt', 480);
+      game.poster = image(images, 'Poster', 480) ?? image(images, 'BoxArt', 480); // vérifié le 31/10/2026 : Forza Horizon 5, Sea of Thieves
       game.background = image(images, 'SuperHeroArt', 1920) ?? image(images, 'TitledHeroArt', 1920);
       // Ex. Hell is Us : « Nacon · Action & adventure » (vérifié le 2026-09-26).
       game.publisher = localized.PublisherName || null;

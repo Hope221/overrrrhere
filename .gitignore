@@ -42,3 +42,6 @@ yarn-error.*
 
 # Pack de sons Xbox 360 d'origine (44 Mo, sons Microsoft) : seuls les sons retenus sont copiés dans assets/sounds/
 assets/sounds/Xbox 360 - System BIOS - Miscellaneous - Metro Dashboard/
+
+# Python (scripts des skills)
+__pycache__/

@@ -13,7 +13,9 @@ Pod::Spec.new do |s|
   s.swift_version  = '5.9'
 
   s.dependency 'ExpoModulesCore'
-  s.frameworks = 'GameController'
+  # Même version que react-native-webrtc : réglage du son du stream Xbox (StreamAudio.m).
+  s.dependency 'JitsiWebRTC', '~> 124.0.0'
+  s.frameworks = 'GameController', 'AVFoundation'
 
   # Swift/Objective-C compatibility
   s.pod_target_xcconfig = {

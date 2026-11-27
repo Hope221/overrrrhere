@@ -1,3 +1,5 @@
+import { File, Paths } from 'expo-file-system';
+
 import { XhomeToken, getConsoleTransferToken, getXhomeToken } from '../auth';
 
 // Session de stream « xHome » avec la console.
@@ -32,6 +34,10 @@ const DEVICE_INFO = JSON.stringify({
   },
 });
 
+// Microsoft n'arrive pas à joindre la console (« [WNSError] Xccs : ErrorCallingWNS : … WaitingForServerToRegister »,
+// vu le 19/11/2026). Côté Microsoft ou console, l'app Xbox officielle échoue aussi (Greenlight issues #957, #1498).
+export class ConsoleNotReachedError extends Error {}
+
 export class StreamSession {
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -43,6 +49,7 @@ export class StreamSession {
   // 1. Demande l'ouverture d'un stream avec la console (serverId = id de la console, étape 3).
   static async start(serverId: string): Promise<StreamSession> {
     const token = await getXhomeToken();
+    await closeLeftoverSession(token);
     const result = await request(
       token,
       'POST',
@@ -69,6 +76,7 @@ export class StreamSession {
 
     const id = String(result.sessionPath).split('/').filter(Boolean).pop();
     if (!id) throw new Error('Session de stream sans identifiant.');
+    rememberOpenSession(id);
     return new StreamSession(token, id);
   }
 
@@ -84,7 +92,9 @@ export class StreamSession {
 
       if (state === 'Provisioned') return;
       if (state === 'Failed') {
-        throw new Error(result?.errorDetails?.message ?? 'La console a refusé la session.');
+        const details = result?.errorDetails ? JSON.stringify(result.errorDetails) : '';
+        if (/WNS|WaitingForServerToRegister/i.test(details)) throw new ConsoleNotReachedError(`Refus : ${details.slice(0, 200)}`);
+        throw new Error(details ? `Refus : ${details.slice(0, 200)}` : 'La console a refusé la session.');
       }
       if (state === 'ReadyToConnect' && !authorized) {
         await this.call('POST', '/connect', { userToken: await getConsoleTransferToken() });
@@ -138,7 +148,10 @@ export class StreamSession {
   async stop() {
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     this.keepaliveTimer = null;
-    await this.call('DELETE', '').catch(() => {});
+    // Si Microsoft n'a pas pu être prévenu, la session reste notée et sera fermée au prochain lancement.
+    await this.call('DELETE', '')
+      .then(() => forgetOpenSession(this.id))
+      .catch(() => {});
   }
 
   private call(method: string, suffix: string, body?: object) {
@@ -155,6 +168,46 @@ export class StreamSession {
     }
     throw new Error(`Pas de réponse de la console (${suffix}).`);
   }
+}
+
+// Dernière session ouverte, notée sur l'iPhone. iOS ne prévient pas l'app quand on la ferme de force :
+// impossible de fermer la session à ce moment-là, on le fait donc au lancement suivant du stream.
+const openSessionFile = () => new File(Paths.document, 'xbox-open-session.txt');
+
+function rememberOpenSession(id: string) {
+  try {
+    openSessionFile().write(id);
+  } catch {
+    // Disque plein : la session se fermera seule côté Microsoft.
+  }
+}
+
+async function readOpenSession(): Promise<string | null> {
+  try {
+    const file = openSessionFile();
+    return file.exists ? await file.text() : null;
+  } catch {
+    return null;
+  }
+}
+
+// Seulement si c'est bien cette session : une nouvelle a pu être notée entre-temps.
+async function forgetOpenSession(id: string) {
+  try {
+    if ((await readOpenSession()) === id) openSessionFile().delete();
+  } catch {
+    // Sans effet : au pire, une session déjà fermée sera refermée au prochain lancement.
+  }
+}
+
+// Ferme la session laissée ouverte (3 s au plus, pour ne jamais retarder le lancement plus longtemps).
+async function closeLeftoverSession(token: XhomeToken) {
+  const id = await readOpenSession();
+  if (!id) return;
+  await Promise.race([request(token, 'DELETE', `/v5/sessions/home/${id}`), sleep(3000)]).catch((e) => {
+    console.warn('[Stream] session précédente non fermée :', e instanceof Error ? e.message : e);
+  });
+  await forgetOpenSession(id);
 }
 
 async function request(token: XhomeToken, method: string, path: string, body?: object, headers?: object) {

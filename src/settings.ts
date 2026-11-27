@@ -18,6 +18,11 @@ export type RetroSize = 'Original' | 'Fill screen';
 // Settings > Retro > Internal resolution (maquette du 06/10/2026) : Wii, GameCube et 3DS.
 export type RetroResolution = '1×' | '2×' | '3×';
 export const RETRO_RESOLUTIONS: RetroResolution[] = ['1×', '2×', '3×'];
+// Settings > Tiles > Home layout (maquette « Accueil en jaquettes », validée le 31/10/2026) :
+// Classic = tuiles 16:9 d'avant ; Shelf = rangée d'affiches 2:3. (Showcase, testé sur iPhone, retiré le 31/10/2026.)
+// Cinema (prototype « Accueil Cinéma » validé le 26/11/2026) : titre et boutons en haut, petites affiches en bas.
+export type HomeLayout = 'Classic' | 'Shelf' | 'Cinema';
+export const HOME_LAYOUTS: HomeLayout[] = ['Classic', 'Shelf', 'Cinema'];
 
 export type Settings = {
   vibration: boolean;
@@ -26,6 +31,7 @@ export type Settings = {
   artBg: boolean;
   reduceMotion: boolean;
   clock24: boolean;
+  homeLayout: HomeLayout;
   autoPin: boolean;
   showPlayTime: boolean;
   consoleTile: boolean;
@@ -55,6 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   artBg: true,
   reduceMotion: false,
   clock24: true,
+  homeLayout: 'Classic',
   autoPin: true,
   showPlayTime: true,
   consoleTile: true,
@@ -86,6 +93,8 @@ export async function loadSettings() {
   try {
     const raw = await SecureStore.getItemAsync(STORE_KEY);
     if (raw) current = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    // « Showcase » gardé d'un build de test : l'affiche la plus proche.
+    if (!HOME_LAYOUTS.includes(current.homeLayout)) current = { ...current, homeLayout: 'Shelf' };
   } catch {
     // Réglages illisibles : on garde les valeurs par défaut.
   }

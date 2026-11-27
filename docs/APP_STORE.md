@@ -80,6 +80,14 @@ Réponses honnêtes si App Store Connect pose un jour les questions (clé absent
 Disponibilité : tous les pays **sauf la France**. Pour ajouter la France plus tard : faire la déclaration ANSSI, la joindre dans App Store Connect, puis un nouveau build. Pas de réponse claire d'Apple sur l'application de cette règle à TestFlight.
 Sources : https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance et https://developer.apple.com/help/app-store-connect/reference/export-compliance-documentation-for-encryption
 
+## TestFlight (bêta publique)
+
+Validé le 10/10/2026. Build 32. Groupe externe « Public », lien public limité à 100 testeurs au début. Chemin du vérificateur testé par Elhadji le 10/10.
+- Beta App Description : « Turn your iPhone and a mobile controller into a handheld console. Play the games installed on your own Xbox over your home Wi-Fi, and your own retro games, from NES to Wii. No games included. »
+- What to Test : « Everything. Especially: connecting to your Xbox, your own retro games, and touch controls without a controller. Found a bug? Take a screenshot in the app to send feedback, or email doctorhope.dev@gmail.com. »
+- Feedback Email : doctorhope.dev@gmail.com (adresse publique dédiée, pas l'adresse perso)
+- Notes au vérificateur bêta : celles ci-dessous, sans la phrase « A demo video is attached » (pas de pièce jointe dans TestFlight).
+
 ## Notes pour le vérificateur d'Apple (App Review Information)
 
 Validées le 09/10/2026. Case « Sign-in required » : décochée (le rétro marche sans compte).
@@ -96,11 +104,13 @@ Validées le 09/10/2026. Case « Sign-in required » : décochée (le rétro mar
 > 2. REMOTE PLAY FOR XBOX
 > This part streams games from the user's own Xbox console on the same Wi-Fi network, so it cannot be tested without one. A demo video is attached.
 >
+> Third-party content: Xbox games, titles and images come from the user's own console and Microsoft account. Retro covers are fetched from the public libretro-thumbnails database (also used by RetroArch), and users can pick their own image instead. Emulator cores and fonts are open source, with licenses shown in Settings › About.
+>
 > The app is free, with no in-app purchases and no ads, and it collects no data. Source code (GPL v3): https://github.com/Hope221/overrrrhere
 
 À préparer par Elhadji avant l'étape 6 :
 1. Tester ce chemin exact sur son iPhone (Safari → .zip → Fichiers → ROM files → jeu avec contrôles tactiles). L'app n'importe pas les .zip.
-2. Vidéo démo Xbox (enregistrement d'écran : choix du jeu, A, stream, quelques secondes de jeu). Gamertag et nom de console visibles : flouter, ou accord d'Elhadji. Pièce jointe vue seulement par Apple.
+2. Vidéo démo Xbox (enregistrement d’écran : Sign out of Microsoft, connexion, console, A, stream, menu View + Menu). Gamertag et « Xbox salon » visibles : accord d’Elhadji le 10/10/2026 (pièce jointe vue seulement par Apple).
 3. Coordonnées pour Apple (prénom, nom, téléphone, e-mail) : jamais publiées.
 
 ## Captures d'écran

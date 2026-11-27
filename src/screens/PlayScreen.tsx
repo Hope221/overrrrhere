@@ -2,7 +2,7 @@ import { useEventListener } from 'expo';
 import { BlurView } from 'expo-blur';
 import { useKeepAwake } from 'expo-keep-awake';
 import { ReactElement, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { RTCView } from 'react-native-webrtc';
 
 import Manette from '../../modules/manette';
@@ -21,8 +21,8 @@ import { useInput } from '../ui/input';
 import { colors, fonts, layout } from '../ui/theme';
 import { ensureAwake, turnOff } from '../xbox/consoles';
 import { InstalledGame, launchGame } from '../xbox/games';
-import { BUTTON_BITS, EMPTY_PAD, PadState, StreamPlayer } from '../xbox/stream/player';
-import { StreamSession } from '../xbox/stream/session';
+import { BUTTON_BITS, EMPTY_PAD, PadState, StreamPlayer, describeCandidates } from '../xbox/stream/player';
+import { ConsoleNotReachedError, StreamSession } from '../xbox/stream/session';
 import { Background } from './HomeScreen';
 import { NoController } from './NoController';
 import { TouchStream } from './TouchStream';
@@ -41,6 +41,9 @@ type Step = 'wake' | 'launch' | 'connect' | 'playing';
 const COMBO_WINDOW = 120; // ms : View et Menu sont retenus ce temps pour détecter View + Menu
 const TOUCH_MODES: TouchMode[] = ['Auto', 'On', 'Off']; // ligne « Touch controls » du panneau
 
+// Vraie raison de l'échec sur l'écran Launch problem : builds de test seulement (eas.json), jamais en production.
+const STREAM_DIAG = __DEV__ || process.env.EXPO_PUBLIC_STREAM_DIAG === '1';
+
 // Une tentative de lancement. « Try again », « Reconnect » et « Play anyway » en démarrent une nouvelle.
 type Attempt = { n: number; skipWifi: boolean; skipLaunch: boolean };
 
@@ -49,6 +52,7 @@ export function PlayScreen({ target, onExit, onSignIn }: { target: PlayTarget; o
   const [step, setStep] = useState<Step>('wake');
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [issue, setIssue] = useState<Issue | null>(null); // écran Launch problem affiché
+  const [diag, setDiag] = useState<string | null>(null); // première raison technique de l'échec (STREAM_DIAG)
   const [attempt, setAttempt] = useState<Attempt>({ n: 0, skipWifi: false, skipLaunch: false });
   const [panel, setPanel] = useState<number | null>(null); // index sélectionné, null = panneau fermé
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -77,60 +81,117 @@ export function PlayScreen({ target, onExit, onSignIn }: { target: PlayTarget; o
     const p = new StreamPlayer();
     player.current = p;
     setIssue(null);
+    setDiag(null);
     setPanel(null);
     setVideoUrl(null);
     setStep('wake');
 
-    const fail = (reason: Issue) => {
+    // Pour la ligne de diagnostic : étape en cours, réveil non confirmé, adresses reçues, stream établi.
+    let stage = 'Réveil';
+    let wakeNote = '';
+    let iceInfo = 'adresses console non reçues';
+    let connected = false;
+
+    let over = false; // un problème est déjà affiché : plus de nouvel essai automatique
+    const fail = (reason: Issue, detail: string) => {
       if (cancelled) return;
+      over = true;
       setPanel(null);
+      setDiag((d) => d ?? detail);
       setIssue(reason);
     };
 
     p.onVideo = (stream) => setVideoUrl(stream.toURL());
     p.onRumble = rumble; // réglage « Phone vibration »
-    p.onEnded = () => fail('dropped');
+    p.onEnded = () => fail('dropped', 'Microsoft a coupé le stream (serverInitiatedDisconnect)');
     p.onConnectionState = (state) => {
       if (state === 'connected') {
+        connected = true;
         if (!wasPlaying.current) playReadyChime(); // réglage « Chime when your game is ready »
         wasPlaying.current = true;
         session.current?.startKeepalive();
         setStartedAt((t) => t ?? Date.now());
         setStep('playing');
       }
-      if (state === 'failed') fail(wasPlaying.current ? 'dropped' : 'offline'); // « disconnected » peut se rétablir seul
+      // « disconnected » peut se rétablir seul
+      if (state === 'failed') {
+        fail(wasPlaying.current ? 'dropped' : 'offline', connected ? 'Connexion perdue pendant le jeu' : `${wakeNote}Session créée, connexion directe impossible · ${iceInfo}`);
+      }
     };
+
+    // iPhone verrouillé ou autre app ouverte : iOS suspend l'app et le stream ne peut pas continuer.
+    // On prévient Microsoft tout de suite pour ne pas laisser la session ouverte.
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state !== 'background' || !session.current) return;
+      session.current.stop();
+      session.current = null;
+      fail(wasPlaying.current ? 'dropped' : 'offline', 'App passée en arrière-plan : session fermée');
+    });
 
     (async () => {
       try {
         // Réglage « Check Wi-Fi before playing » (Settings > Xbox & Remote Play).
         if (settings.wifiCheck && !attempt.skipWifi) {
           const network = await Network.getNetworkStateAsync();
-          if (network.type !== Network.NetworkStateType.WIFI) return fail('wifi');
+          if (network.type !== Network.NetworkStateType.WIFI) return fail('wifi', 'Pas en Wi-Fi');
         }
-        if (!(await ensureAwake(target.consoleId))) return fail('offline');
+        // Xbox pas signalée allumée à temps : on tente quand même, l'information de Microsoft peut être en retard.
+        if (!(await ensureAwake(target.consoleId))) wakeNote = 'Xbox non signalée allumée après 60 s · ';
         if (cancelled) return;
         if (target.game?.productId && !attempt.skipLaunch) {
+          stage = 'Lancement du jeu';
           setStep('launch');
           // Si le lancement à distance échoue, le stream s'ouvre quand même sur l'accueil (plan, étape 5).
           await launchGame(target.consoleId, target.game.productId).catch(() => {});
         }
         if (cancelled) return;
-        setStep('connect');
-        const s = await StreamSession.start(target.consoleId);
-        session.current = s;
-        if (cancelled) return s.stop();
-        await s.waitUntilReady(() => {});
+        const s = await openReadySession();
+        if (!s) return;
+        stage = 'Échange vidéo';
         await p.setAnswer(await s.exchangeSdp(await p.createOffer()));
-        await p.addRemoteCandidates(await s.exchangeIce(await p.getLocalCandidates()));
+        stage = 'Échange des adresses';
+        const candidates = await s.exchangeIce(await p.getLocalCandidates());
+        iceInfo = describeCandidates(candidates);
+        await p.addRemoteCandidates(candidates);
       } catch (e) {
-        console.warn('[Play] échec :', e instanceof Error ? e.message : e);
-        fail(e instanceof SignedOutError ? 'signedOut' : wasPlaying.current ? 'dropped' : 'offline');
+        const message = e instanceof Error ? e.message : String(e);
+        console.warn('[Play] échec :', message);
+        const reason: Issue =
+          e instanceof SignedOutError ? 'signedOut' : e instanceof ConsoleNotReachedError ? 'unreachable' : wasPlaying.current ? 'dropped' : 'offline';
+        fail(reason, `${wakeNote}${stage} · ${message}`);
       }
     })();
 
+    // Ouvre la session et attend la console. Si Microsoft ne joint pas la Xbox (souvent passager),
+    // nouvel essai tout seul, 2 fois, 15 s d'écart. Renvoie null si l'écran a été quitté.
+    async function openReadySession(): Promise<StreamSession | null> {
+      for (let tries = 0; ; tries++) {
+        stage = 'Ouverture de la session';
+        setStep('connect');
+        const s = await StreamSession.start(target.consoleId);
+        session.current = s;
+        if (cancelled || over) {
+          s.stop();
+          return null;
+        }
+        stage = tries ? `Attente de la console (essai ${tries + 1})` : 'Attente de la console';
+        try {
+          await s.waitUntilReady(() => {});
+          return s;
+        } catch (e) {
+          if (!(e instanceof ConsoleNotReachedError) || tries >= 2) throw e;
+          console.warn('[Play] Microsoft ne joint pas la console, nouvel essai dans 15 s');
+          session.current = null;
+          await s.stop();
+          await new Promise((resolve) => setTimeout(resolve, 15_000));
+          if (cancelled || over) return null;
+        }
+      }
+    }
+
     return () => {
       cancelled = true;
+      appState.remove();
       if (held.current) clearTimeout(held.current.timer);
       p.destroy();
       session.current?.stop();
@@ -271,6 +332,7 @@ export function PlayScreen({ target, onExit, onSignIn }: { target: PlayTarget; o
     noInternet: { primary: onExit, secondary: onExit }, // montré par Home avant le lancement, jamais ici
     wifi: { primary: onExit, secondary: () => setAttempt((a) => ({ ...a, n: a.n + 1, skipWifi: true })) },
     offline: { primary: () => retry({ skipLaunch: false }), secondary: onExit },
+    unreachable: { primary: () => retry({ skipLaunch: false }), secondary: onExit },
     signedOut: { primary: onSignIn },
     dropped: { primary: () => retry({ skipLaunch: true }), secondary: backToLauncher }, // le jeu tourne toujours
   };
@@ -308,6 +370,7 @@ export function PlayScreen({ target, onExit, onSignIn }: { target: PlayTarget; o
           backdrop={<Background tile={target.game ? { kind: 'game', key: 'g', game: target.game } : { kind: 'home', key: 'home' }} />}
           onPrimary={issueActions[issue].primary}
           onSecondary={issueActions[issue].secondary}
+          detail={STREAM_DIAG ? diag : null}
         />
       )}
 

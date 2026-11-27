@@ -4,7 +4,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { resetApp } from '../reset';
-import { FocusColorName, RETRO_RESOLUTIONS, Settings, updateSettings, useFocusColor, useSettings } from '../settings';
+import { FocusColorName, HOME_LAYOUTS, RETRO_RESOLUTIONS, Settings, updateSettings, useFocusColor, useSettings } from '../settings';
 import { DS_LAYOUTS } from '../retro/dsLayout';
 import { RetroGame, chooseRomFolder, gameBytes, useRetroLibrary } from '../retro/library';
 import { formatSize } from '../retro/systems';
@@ -37,8 +37,9 @@ type Row =
   | { kind: 'segmented'; key: SegmentedKey; label: string; subtitle?: string };
 
 // Sélecteurs segmentés (pilule, option active blanche) : gauche / droite = choix.
-type SegmentedKey = 'volume' | 'touchControls' | 'touchOpacity' | 'retroScreen' | 'retroSize' | 'retroResolution' | 'dsLayout';
+type SegmentedKey = 'homeLayout' | 'volume' | 'touchControls' | 'touchOpacity' | 'retroScreen' | 'retroSize' | 'retroResolution' | 'dsLayout';
 const SEGMENTS: Record<SegmentedKey, string[]> = {
+  homeLayout: HOME_LAYOUTS,
   volume: ['Low', 'Medium', 'High'],
   touchControls: ['Auto', 'Always', 'Off'],
   touchOpacity: ['Low', 'Medium', 'High'],
@@ -140,6 +141,8 @@ export function SettingsScreen(props: Props) {
       { kind: 'toggle', key: 'clock24', label: '24-hour clock' },
     ],
     Tiles: [
+      // Maquette « Accueil en jaquettes » (31/10/2026) : l'accueil change en direct derrière Settings.
+      { kind: 'segmented', key: 'homeLayout', label: 'Home layout' },
       { kind: 'toggle', key: 'autoPin', label: 'Auto-pin recently played games' },
       { kind: 'toggle', key: 'showPlayTime', label: 'Show play time on home' },
       { kind: 'toggle', key: 'consoleTile', label: 'Show the Console home tile' },
