@@ -52,6 +52,10 @@ export type Settings = {
   consoleId: string | null;
   // « Continue without Xbox » choisi sur Sign in (mise à jour du 29/09) : l'accueil s'ouvre sans compte Microsoft.
   xboxSkipped: boolean;
+  // Cloud (maquette du 27/11/2026) : page Cloud déjà ouverte (la pastille NEW de la tuile disparaît),
+  // et NVIDIA vu connecté dans GeForce NOW (Settings › Cloud).
+  cloudSeen: boolean;
+  gfnSignedIn: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -79,6 +83,8 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   consoleId: null,
   xboxSkipped: false,
+  cloudSeen: false,
+  gfnSignedIn: false,
 };
 
 const STORE_KEY = 'settings';

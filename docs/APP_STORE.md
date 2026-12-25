@@ -62,7 +62,7 @@ Pas de marques (Xbox, Nintendo, Backbone, Kishi…) dans les mots-clés : la rè
 
 ## Confidentialité (« étiquette » de l'App Store)
 
-Réponse validée le 09/10/2026 : **Data Not Collected** (aucune donnée collectée). Vérifié dans le code : aucun outil de statistiques ni de rapport de plantage ; l'app ne contacte que Microsoft (connexion, Xbox Live, catalogue) et thumbnails.libretro.com.
+Réponse validée le 09/10/2026 : **Data Not Collected** (aucune donnée collectée). Vérifié dans le code : aucun outil de statistiques ni de rapport de plantage ; l'app ne contacte que Microsoft (connexion, Xbox Live, catalogue, Xbox Cloud Gaming) et thumbnails.libretro.com. Depuis le 24/12/2026 (Cloud allumé), elle ouvre aussi le site de NVIDIA (play.geforcenow.com) dans une page web : **réponse à revérifier avant la soumission à l'App Store**, car NVIDIA peut y collecter des données.
 - Pas de serveur overrrrhere, pas d'analytics, pas de publicité.
 - La connexion Microsoft va directement de l'iPhone à Microsoft ; le jeton reste dans le trousseau de l'iPhone.
 - La recherche de jaquettes envoie le nom du jeu à thumbnails.libretro.com, sans identifiant de l'utilisateur.
@@ -87,6 +87,36 @@ Validé le 10/10/2026. Build 32. Groupe externe « Public », lien public limit�
 - What to Test : « Everything. Especially: connecting to your Xbox, your own retro games, and touch controls without a controller. Found a bug? Take a screenshot in the app to send feedback, or email doctorhope.dev@gmail.com. »
 - Feedback Email : doctorhope.dev@gmail.com (adresse publique dédiée, pas l'adresse perso)
 - Notes au vérificateur bêta : celles ci-dessous, sans la phrase « A demo video is attached » (pas de pièce jointe dans TestFlight).
+
+### Build 34 (préparé le 24/12/2026) : télé et Cloud
+
+**What to Test**
+
+> New in this build:
+>
+> TV
+> - Play on your TV with AirPlay (Control Center › Screen Mirroring). The whole app moves to the TV. A controller is required.
+> - Sound now plays on the TV. Check an Xbox game and a retro game.
+> - Stop mirroring during a game: it should continue on your iPhone.
+> - USB-C to HDMI also works. Colors may look off with some adapters. If so, tell us which adapter you use.
+>
+> Cloud
+> - GeForce NOW: open it from the new Cloud tile and sign in with your NVIDIA account. View + Menu brings you back to overrrrhere.
+> - Xbox Cloud Gaming is experimental. It needs a Game Pass plan with cloud gaming. Tell us if a game does not start.
+>
+> Found a bug? Take a screenshot in the app to send feedback, or email doctorhope.dev@gmail.com. Please include your iPhone model.
+
+**Notes au vérificateur bêta** : le texte ci-dessous (parties 1 et 2, sans « A demo video is attached »), avec ces deux parties en plus, avant « Third-party content » :
+
+> 3. TV
+> With AirPlay screen mirroring or a USB-C to HDMI adapter, the app interface moves to the TV and the iPhone shows a rest screen. A game controller is needed on the TV. Without one, tap "Play on iPhone" to bring the app back. You can check this with the retro game above.
+>
+> 4. CLOUD (optional, needs the user's own accounts)
+> The Cloud tile has two tabs. No game is included or sold in the app, and there are no purchase links.
+> - GeForce NOW opens NVIDIA's own website (play.geforcenow.com) in a web view. The user signs in with their own NVIDIA account on that page. A small script handles full-screen mode and pauses the controller while our menu is open.
+> - Xbox Cloud Gaming is experimental. It needs a Microsoft account with a Game Pass plan that includes cloud gaming. Without one, the app shows a message and everything else keeps working.
+>
+> GeForce NOW is a trademark of NVIDIA. overrrrhere is not affiliated with Microsoft or NVIDIA.
 
 ## Notes pour le vérificateur d'Apple (App Review Information)
 

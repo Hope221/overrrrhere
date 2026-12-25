@@ -3,6 +3,8 @@ import * as WebBrowser from 'expo-web-browser';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { getXboxCache } from '../xbox/cache';
+import { cloud } from '../cloud/entry'; // Cloud, selon EXPO_PUBLIC_CLOUD_TEST (src/cloud/entry.ts)
 import { resetApp } from '../reset';
 import { FocusColorName, HOME_LAYOUTS, RETRO_RESOLUTIONS, Settings, updateSettings, useFocusColor, useSettings } from '../settings';
 import { DS_LAYOUTS } from '../retro/dsLayout';
@@ -25,8 +27,14 @@ import { XboxConsole } from '../xbox/consoles';
 // (règle Apple 3.1.1 : aucun lien de paiement dans l'app).
 const SITE_URL: string | null = 'https://hope221.github.io/overrrrhere/#privacy';
 
-export const SECTIONS = ['Controller', 'Xbox & Remote Play', 'Retro', 'Appearance', 'Tiles', 'Sound', 'About'] as const;
-export type Section = (typeof SECTIONS)[number];
+// Cloud (maquette « overrrrhere · Cloud » du 27/11/2026) : seulement quand le cloud est allumé.
+const ALL_SECTIONS = ['Controller', 'Xbox & Remote Play', 'Cloud', 'Retro', 'Appearance', 'Tiles', 'Sound', 'About'] as const;
+export type Section = (typeof ALL_SECTIONS)[number];
+export const SECTIONS: readonly Section[] = cloud ? ALL_SECTIONS : ALL_SECTIONS.filter((s) => s !== 'Cloud');
+// Huit sections : lignes de 36 pt (au lieu de 40) pour garder A Select / B Back à l'écran (maquette SettingsCloud).
+const COMPACT_NAV = SECTIONS.length > 7;
+
+type GfnState = { hasData: boolean; signedIn: boolean };
 
 type Row =
   | { kind: 'toggle'; key: keyof Settings; label: string }
@@ -82,10 +90,16 @@ export function SettingsScreen(props: Props) {
   const [rowIndex, setRowIndex] = useState(0);
   const [confirmReset, setConfirmReset] = useState(false);
   const [signedIn, setSignedIn] = useState<boolean | null>(null); // null : pas encore vérifié
+  const [gfn, setGfn] = useState<GfnState | null>(null); // Settings › Cloud : données et connexion NVIDIA
+  const [confirmGfn, setConfirmGfn] = useState(false);
 
   useEffect(() => {
     hasMicrosoftAccount().then(setSignedIn);
   }, []);
+
+  useEffect(() => {
+    if (section === 'Cloud' && cloud) cloud.getGfnState().then(setGfn);
+  }, [section]);
 
   const rows: Record<Section, Row[]> = {
     Controller: [
@@ -108,6 +122,9 @@ export function SettingsScreen(props: Props) {
             { kind: 'toggle', key: 'autoSleep', label: 'Put Xbox to sleep when I quit' },
             { kind: 'link', label: 'Sign out of Microsoft', destructive: true, onPress: onSignOut },
           ],
+    // Maquette SettingsCloud (27/11/2026) : GeForce NOW en en-tête ; « Sign out » tant que NVIDIA a laissé des données.
+    // Xbox Cloud Gaming s'ajoutera au-dessus quand il sera là.
+    Cloud: gfn?.hasData ? [{ kind: 'link', label: 'Sign out of GeForce NOW', destructive: true, onPress: () => setConfirmGfn(true) }] : [],
     // Maquette du 29/09 : « Manage ROMs » en pilule à droite du titre, ligne « DS screen layout ».
     Retro: [
       { kind: 'change', label: 'Manage ROMs', onPress: onManageRoms },
@@ -208,7 +225,7 @@ export function SettingsScreen(props: Props) {
     if (area === 'nav') {
       if (button === 'Up') pickSection(sectionIndex - 1);
       if (button === 'Down') pickSection(sectionIndex + 1);
-      if (button === 'Right' || button === 'A') setArea('rows');
+      if ((button === 'Right' || button === 'A') && current.length) setArea('rows');
       if (button === 'B') onClose();
       return;
     }
@@ -254,8 +271,8 @@ export function SettingsScreen(props: Props) {
 
       <View style={styles.layout}>
         <View style={styles.nav}>
-          <Text style={styles.title}>Settings</Text>
-          <View style={styles.navItems}>
+          <Text style={[styles.title, COMPACT_NAV && { marginBottom: 8 }]}>Settings</Text>
+          <View style={[styles.navItems, COMPACT_NAV && { gap: 1 }]}>
             {SECTIONS.map((name) => {
               const on = name === section;
               return (
@@ -265,7 +282,7 @@ export function SettingsScreen(props: Props) {
                     pickSection(SECTIONS.indexOf(name));
                     setArea('nav');
                   }}
-                  style={[styles.navItem, on && styles.navItemOn, on && area === 'nav' && { boxShadow: focusRing(focusColor) }]}
+                  style={[styles.navItem, COMPACT_NAV && { height: 36 }, on && styles.navItemOn, on && area === 'nav' && { boxShadow: focusRing(focusColor) }]}
                 >
                   <Text style={[styles.navText, on && styles.navTextOn]}>{name}</Text>
                 </Pressable>
@@ -288,6 +305,7 @@ export function SettingsScreen(props: Props) {
             controllerName={controller.name}
             controllerConnected={controller.connected}
             signedOut={signedIn === false}
+            gfn={gfn}
           >
             {headerButton && (
               <Pressable onPress={headerButton.onPress} style={[styles.change, focusedRow === 0 && { boxShadow: focusRing(focusColor) }]}>
@@ -326,7 +344,11 @@ export function SettingsScreen(props: Props) {
           )}
           </ScrollView>
           {section === 'About' && (
-            <Text style={styles.legal}>Not affiliated with Microsoft. Xbox is a trademark of Microsoft. No games included.</Text>
+            <Text style={styles.legal}>
+              {cloud
+                ? 'Not affiliated with Microsoft or NVIDIA. Xbox is a trademark of Microsoft. GeForce NOW is a trademark of NVIDIA. No games included.'
+                : 'Not affiliated with Microsoft. Xbox is a trademark of Microsoft. No games included.'}
+            </Text>
           )}
         </View>
       </View>
@@ -334,13 +356,34 @@ export function SettingsScreen(props: Props) {
       {confirmReset && (
         <ConfirmDialog
           title="Reset overrrrhere?"
-          message="Settings, Microsoft sign-in, retro games and their saves are erased from this iPhone. Your iCloud Drive folder and your Xbox are not affected."
+          message={
+            cloud
+              ? 'Settings, Microsoft and NVIDIA sign-ins, retro games and their saves are erased from this iPhone. Your iCloud Drive folder and your Xbox are not affected.'
+              : 'Settings, Microsoft sign-in, retro games and their saves are erased from this iPhone. Your iCloud Drive folder and your Xbox are not affected.'
+          }
           confirmLabel="Reset"
           onCancel={() => setConfirmReset(false)}
           onConfirm={async () => {
             setConfirmReset(false);
             await resetApp(); // tout ce que l'app garde sur l'iPhone (décision du 09/10/2026), puis le Welcome
             onReset();
+          }}
+        />
+      )}
+
+      {/* Maquette SettingsCloud : Cancel sélectionné par défaut, « Sign out » en contour rouge. */}
+      {confirmGfn && cloud && (
+        <ConfirmDialog
+          title="Sign out of GeForce NOW?"
+          message="You'll sign in to NVIDIA again next time."
+          confirmLabel="Sign out"
+          onCancel={() => setConfirmGfn(false)}
+          onConfirm={async () => {
+            setConfirmGfn(false);
+            await cloud?.signOutOfGfn();
+            setArea('nav'); // plus de ligne à choisir
+            setRowIndex(0);
+            cloud?.getGfnState().then(setGfn);
           }}
         />
       )}
@@ -366,8 +409,44 @@ function Header(props: {
   controllerName: string;
   controllerConnected: boolean;
   signedOut: boolean;
+  gfn: GfnState | null;
   children?: ReactNode;
 }) {
+  if (props.section === 'Cloud' && cloud) {
+    // Maquette SettingsCloud : Xbox Cloud Gaming (le compte Microsoft de l'app), puis GeForce NOW.
+    // Les heures restantes de la maquette ne sont pas affichées : Microsoft ne les donne pas (vérifié le 28/11/2026).
+    const gfnSignedIn = !!props.gfn?.signedIn;
+    const gamertag = getXboxCache()?.profile?.gamertag;
+    return (
+      <View>
+        <View style={[styles.header, styles.headerIdentity]}>
+          <View style={styles.iconBox}>
+            <cloud.CloudPlayIcon color={colors.white} />
+          </View>
+          <View>
+            <Text style={styles.headerTitle}>Xbox Cloud Gaming</Text>
+            <View style={styles.statusLine}>
+              <View style={[styles.statusDot, props.signedOut && styles.statusDotIdle]} />
+              <Text style={styles.headerSubtitle}>{props.signedOut ? 'Not signed in' : gamertag || 'Signed in'}</Text>
+            </View>
+          </View>
+        </View>
+        <View style={styles.separator} />
+        <View style={[styles.headerIdentity, styles.headerSecond]}>
+          <View style={styles.iconBox}>
+            <cloud.GfnIcon />
+          </View>
+          <View>
+            <Text style={styles.headerTitle}>GeForce NOW</Text>
+            <View style={styles.statusLine}>
+              <View style={[styles.statusDot, !gfnSignedIn && styles.statusDotIdle]} />
+              <Text style={styles.headerSubtitle}>{gfnSignedIn ? 'Signed in on this iPhone' : 'Not signed in'}</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  }
   if (props.section === 'Controller' || props.section === 'Xbox & Remote Play') {
     const isController = props.section === 'Controller';
     const name = isController ? props.controllerName || 'Mobile controller' : props.xbox?.name ?? 'No console';
@@ -593,6 +672,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  headerSecond: {
+    paddingHorizontal: 12,
+    paddingTop: 14,
+    paddingBottom: 10,
+  },
+  separator: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
   headerIdentity: {
     flexDirection: 'row',

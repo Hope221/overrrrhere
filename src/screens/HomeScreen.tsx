@@ -34,6 +34,8 @@ import { LicensesScreen } from './LicensesScreen';
 import { Section, SettingsScreen } from './SettingsScreen';
 import { TileEditorScreen } from './TileEditorScreen';
 import { SuccesScreen } from '../succes/entry'; // Module Succès (perso, voir src/succes/README.md)
+import { cloud } from '../cloud/entry'; // Cloud, selon EXPO_PUBLIC_CLOUD_TEST (src/cloud/entry.ts)
+import type { CloudGame, CloudTab } from '../cloud/module'; // types seulement : rien n'est chargé en production
 
 // Panneaux affichés par-dessus Home (qui reste chargé derrière, flouté).
 type Overlay =
@@ -48,7 +50,11 @@ type Overlay =
   | { name: 'details'; game: InstalledGame }
   | { name: 'editor'; game: InstalledGame; from: 'library' | 'details' }
   | { name: 'noInternet' } // LaunchIssue « No internet » (mise à jour du 29/09)
-  | { name: 'achievements' }; // Module Succès
+  | { name: 'achievements' } // Module Succès
+  | { name: 'cloud'; tab?: CloudTab } // page Cloud (src/cloud/CloudScreen.tsx) ; tab : onglet à rouvrir
+  | { name: 'gfn'; from: 'home' | 'cloud' } // GeForce NOW en jeu ; from : où revenir avec « Back to launcher »
+  | { name: 'cloudPlay'; game: CloudGame; from: 'home' | 'cloud' } // jeu Xbox Cloud Gaming en cours
+  | { name: 'cloudDetails'; game: CloudGame }; // Details d'un jeu Xbox Cloud épinglé
 
 // Écran Home (design/ecrans/Main.dc.html) : barre du haut, rangée de tuiles, fond du jeu sélectionné,
 // titre, infos, bouton principal. A ouvre l'écran Launch (PlayScreen).
@@ -58,6 +64,9 @@ export type Tile =
   | { kind: 'retroGame'; key: string; game: RetroGame }
   | { kind: 'home'; key: string }
   | { kind: 'retro'; key: string } // bibliothèque rétro (icône cartouche)
+  | { kind: 'cloud'; key: string } // page Cloud (maquette « overrrrhere · Cloud » du 27/11/2026)
+  | { kind: 'gfn'; key: string } // GeForce NOW épinglé
+  | { kind: 'cloudGame'; key: string; game: CloudGame } // jeu Xbox Cloud Gaming épinglé (étiquette CLOUD)
   | { kind: 'library'; key: string };
 
 
@@ -75,6 +84,10 @@ const POSTER_MOTION = { duration: 300, update: { type: LayoutAnimation.Types.spr
 
 // Hors ligne (Main.dc.html, Tweak « offline ») : ces tuiles ont besoin de la Xbox, donc d'internet.
 const needsXbox = (tile: Tile | undefined) => tile?.kind === 'game' || tile?.kind === 'home' || tile?.kind === 'library';
+// Cloud et GeForce NOW : internet aussi, mais pas Xbox Live (GeForce NOW passe par NVIDIA).
+const needsCloud = (tile: Tile | undefined) => tile?.kind === 'cloud' || tile?.kind === 'gfn' || tile?.kind === 'cloudGame';
+// Jeux Xbox Cloud gardés sur l'iPhone (src/cloud/xcloud.ts) ; null quand le cloud est éteint.
+const useCloudLibrary = cloud ? cloud.useCloudLibrary : () => null;
 const OFFLINE_META = "You're offline · Retro games still work";
 
 type Props = {
@@ -92,6 +105,7 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
   const settings = useSettings();
   const tileState = useTiles();
   const retro = useRetroLibrary();
+  const cloudLibrary = useCloudLibrary()?.library ?? null;
   const online = useOnline();
   // Dernières données Xbox gardées sur l'iPhone : affichées tout de suite, puis rafraîchies si internet répond.
   const [profile, setProfile] = useState<Profile | null>(() => getXboxCache()?.profile ?? null);
@@ -189,6 +203,11 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
 
   // Jeux épinglés dans l'ordre de Home : Xbox (titleId) et rétro (identifiant texte) mélangés.
   const pinned: Tile[] = (tileState.pinned ?? []).flatMap((id): Tile[] => {
+    if (cloud && id === cloud.GFN_PIN) return [{ kind: 'gfn', key: id }];
+    if (cloud && cloud.isCloudPin(id)) {
+      const game = cloudLibrary ? cloud.cloudGameForPin(id, cloudLibrary) : null;
+      return game ? [{ kind: 'cloudGame', key: id, game }] : [];
+    }
     if (typeof id === 'string') {
       const game = retro.games.find((g) => g.id === id);
       return game ? [{ kind: 'retroGame', key: id, game }] : [];
@@ -199,23 +218,40 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
   const tiles: Tile[] = [
     ...pinned,
     ...(settings.consoleTile ? [{ kind: 'home' as const, key: 'home' }] : []),
+    ...(cloud ? [{ kind: 'cloud' as const, key: 'cloud' }] : []), // entre Console home et Retro
     { kind: 'retro', key: 'retro' },
     { kind: 'library', key: 'library' },
   ];
   const current = tiles[Math.min(selected, tiles.length - 1)];
+  // Titre, infos et boutons : mis à jour au rendu qui suit le changement de tuile, hors de l'animation de la rangée.
+  // Sinon LayoutAnimation animait aussi la largeur du titre et le nouveau nom, dessiné dans l'ancienne largeur,
+  // se coupait un instant à la fin (le « VI » de GTA VI, vu sur la télé le 28/11/2026). Une image plus tard : invisible.
+  const [shownIndex, setShownIndex] = useState(selected);
+  useEffect(() => {
+    setShownIndex(selected);
+  }, [selected]);
+  const shown = tiles[Math.min(shownIndex, tiles.length - 1)];
   const special: SpecialInfo = {
     consoleName: xbox?.name ?? null,
     retroGames: [...retro.games].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)), // derniers joués en tête de l'éventail
     xboxPosters: (games ?? []).flatMap((g) => withArt(g, tileState).poster ?? []).slice(0, 4),
     gamesCount: games?.length ?? 0,
+    // Tuile Cloud en affiche : les deux jeux cloud joués en dernier (sinon les plus populaires).
+    cloudPosters: cloudLibrary
+      ? [...cloudLibrary.recent, ...cloudLibrary.popular]
+          .flatMap((id) => cloudLibrary.games.find((g) => g.titleId === id)?.poster ?? [])
+          .filter((uri, i, all) => all.indexOf(uri) === i)
+          .slice(0, 2)
+      : [],
   };
   // « Played here » : temps joué via l'app (src/playtime.ts, option A du 26/09).
   const playedHere = usePlaytimeMinutes(
-    current?.kind === 'game' ? xboxKey(current.game.titleId) : current?.kind === 'retroGame' ? `retro:${current.game.id}` : null,
+    shown?.kind === 'game' ? xboxKey(shown.game.titleId) : shown?.kind === 'retroGame' ? `retro:${shown.game.id}` : null,
   );
   const cinema = settings.homeLayout === 'Cinema';
-  const info = describe(current, playedHere, settings.showPlayTime, retro.games.length, cinema);
-  const xboxOffline = offline && needsXbox(current);
+  const info = describe(shown, playedHere, settings.showPlayTime, retro.games.length, cinema);
+  const tileOffline = (offline && needsXbox(shown)) || (!online && needsCloud(shown));
+  const isNew = shown?.kind === 'cloud' && !settings.cloudSeen; // pastille NEW jusqu'à la première visite
   const shownError = offline ? null : error;
   const vertical = settings.homeLayout !== 'Classic'; // Shelf et Cinema : affiches 2:3
   const rowSize = ROW[settings.homeLayout];
@@ -246,6 +282,7 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
   // Jeu rétro épinglé : Retro game details (lot 4).
   function openDetails() {
     if (current?.kind === 'retroGame') return setOverlay({ name: 'retroDetails', gameId: current.game.id });
+    if (current?.kind === 'cloudGame') return setOverlay({ name: 'cloudDetails', game: current.game });
     if (current?.kind !== 'game') return;
     const game = games?.find((g) => g.titleId === current.game.titleId);
     if (game) setOverlay({ name: 'details', game });
@@ -274,6 +311,17 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
   function activate(tile: Tile) {
     if (tile.kind === 'retro') return setOverlay({ name: 'retro' });
     if (tile.kind === 'retroGame') return onPlayRetro(tile.game.id, hasAutoSave(tile.game) ? 'auto' : null, false);
+    // Cloud et GeForce NOW : internet seulement, pas de compte Microsoft (GeForce NOW a le sien).
+    if (tile.kind === 'cloud' || tile.kind === 'gfn') {
+      if (!online) return setOverlay({ name: 'noInternet' });
+      return setOverlay(tile.kind === 'cloud' ? { name: 'cloud' } : { name: 'gfn', from: 'home' });
+    }
+    // Jeu Xbox Cloud : internet et un compte Microsoft, pas de console.
+    if (tile.kind === 'cloudGame') {
+      if (!online) return setOverlay({ name: 'noInternet' });
+      if (signedOut) return onSignIn();
+      return setOverlay({ name: 'cloudPlay', game: tile.game, from: 'home' });
+    }
     // Jeux Xbox, Console home, All games : il faut internet et un compte Microsoft.
     if (offline) return setOverlay({ name: 'noInternet' });
     if (signedOut) return onSignIn();
@@ -326,7 +374,7 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
       key={tile.key}
       tile={tile}
       selected={i === selected}
-      dimmed={offline && needsXbox(tile) && i !== selected}
+      dimmed={((offline && needsXbox(tile)) || (!online && needsCloud(tile))) && i !== selected}
       cinema={cinema ? (i === selected ? 'lifted' : 'rest') : null}
       vertical={vertical}
       width={size.width}
@@ -343,11 +391,14 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
           <Text style={styles.tagText}>{info.tag}</Text>
         </View>
       )}
-      <Text style={[styles.title, cinema && styles.cinemaTitle]} numberOfLines={1}>
-        {info.title}
-      </Text>
-      <Text style={[styles.meta, !xboxOffline && shownError && styles.error]} numberOfLines={1}>
-        {xboxOffline ? OFFLINE_META : (shownError ?? info.meta)}
+      <View style={[styles.titleRow, cinema && styles.cinemaTitleRow]}>
+        <Text style={[styles.title, cinema && styles.cinemaTitle, styles.titleText]} numberOfLines={1}>
+          {info.title}
+        </Text>
+        {isNew && cloud && <cloud.NewBadge />}
+      </View>
+      <Text style={[styles.meta, !tileOffline && shownError && styles.error]} numberOfLines={1}>
+        {tileOffline ? OFFLINE_META : (shownError ?? info.meta)}
       </Text>
     </>
   );
@@ -357,7 +408,9 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
       <View style={styles.mainButtons}>
         <PrimaryButton label={info.action} onPress={() => current && activate(current)} />
         {/* Sur une tuile de jeu seulement (pas Console home ni All games) : Details, glyphe View. */}
-        {(current?.kind === 'game' || current?.kind === 'retroGame') && <TonalButton glyph="View" label="Details" onPress={openDetails} />}
+        {(shown?.kind === 'game' || shown?.kind === 'retroGame' || shown?.kind === 'cloudGame') && (
+          <TonalButton glyph="View" label="Details" onPress={openDetails} />
+        )}
       </View>
       <MenuHint onPress={() => setOverlay({ name: 'menu' })} />
     </>
@@ -466,6 +519,40 @@ export function HomeScreen({ onPlay, onChangeConsole, onShowWelcome, onSignOut, 
       )}
       {/* Module Succès : B revient au menu. */}
       {overlay?.name === 'achievements' && SuccesScreen && <SuccesScreen onClose={() => setOverlay({ name: 'menu', item: 'achievements' })} />}
+      {/* Cloud : B revient à Home ; GeForce NOW revient là d'où il a été ouvert (page Cloud ou Home). */}
+      {overlay?.name === 'cloud' && cloud && (
+        <cloud.CloudScreen
+          initialTab={overlay.tab}
+          onClose={() => setOverlay(null)}
+          onOpenGfn={() => setOverlay({ name: 'gfn', from: 'cloud' })}
+          onPlay={(game) => setOverlay({ name: 'cloudPlay', game, from: 'cloud' })}
+          onSignIn={onSignIn}
+        />
+      )}
+      {overlay?.name === 'gfn' && cloud && (
+        <cloud.GfnScreen
+          onExit={() => setOverlay(overlay.from === 'cloud' ? { name: 'cloud', tab: 'gfn' } : null)}
+          onRetro={() => setOverlay({ name: 'retro' })}
+        />
+      )}
+      {/* Xbox Cloud Gaming : « Back to launcher » revient là d'où le jeu a été lancé, « Switch game » à la page Cloud. */}
+      {overlay?.name === 'cloudPlay' && cloud && (
+        <cloud.CloudPlayScreen
+          key={overlay.game.titleId}
+          game={overlay.game}
+          onExit={() => setOverlay(overlay.from === 'cloud' ? { name: 'cloud' } : null)}
+          onSwitchGame={() => setOverlay({ name: 'cloud' })}
+          onSignIn={onSignIn}
+          onGfn={() => setOverlay({ name: 'gfn', from: 'cloud' })}
+        />
+      )}
+      {overlay?.name === 'cloudDetails' && cloud && (
+        <cloud.CloudDetailsScreen
+          game={overlay.game}
+          onPlay={(game) => (online ? setOverlay({ name: 'cloudPlay', game, from: 'home' }) : setOverlay({ name: 'noInternet' }))}
+          onClose={() => setOverlay(null)}
+        />
+      )}
       {overlay?.name === 'test' && <ControllerTestScreen onExit={() => setOverlay({ name: 'settings', section: 'Controller' })} />}
       {overlay?.name === 'licenses' && <LicensesScreen onExit={() => setOverlay({ name: 'settings', section: 'About' })} />}
       {(overlay?.name === 'library' || (overlay?.name === 'editor' && overlay.from === 'library')) && (
@@ -515,6 +602,17 @@ function describe(tile: Tile | undefined, playedHereMinutes: number, showPlayTim
     if (showPlayTime && playedHereMinutes > 0) meta.push(`${formatDuration(playedHereMinutes)} played`);
     return { title: tile.game.name, meta: meta.join(' · '), action: hasAutoSave(tile.game) ? 'Continue' : 'Play', tag: system.chip };
   }
+  // Maquette « overrrrhere · Cloud » (27/11/2026).
+  if (tile.kind === 'cloud') {
+    return { title: 'Cloud', meta: 'Xbox Cloud Gaming · GeForce NOW · No console needed', action: 'Open', tag: null };
+  }
+  if (tile.kind === 'gfn') {
+    return { title: 'GeForce NOW', meta: 'Your PC games from Steam, Epic Games and more', action: 'Open', tag: null };
+  }
+  if (tile.kind === 'cloudGame') {
+    const meta = cloud ? cloud.cloudMeta(tile.game) : '';
+    return { title: tile.game.name, meta: cinema ? meta : ['Xbox Cloud Gaming', meta].filter(Boolean).join(' · '), action: 'Play', tag: 'CLOUD' };
+  }
   if (tile.kind === 'home') {
     return { title: 'Console home', meta: "Stream your Xbox's home screen without launching a game", action: 'Stream', tag: 'XBOX' };
   }
@@ -535,9 +633,11 @@ export function Background({ tile }: { tile: Tile | undefined }) {
   if (retroBackground) {
     return <Image source={{ uri: retroBackground }} style={StyleSheet.absoluteFill} resizeMode="cover" />;
   }
-  if (tile?.kind === 'game' && tile.game.background) {
+  if ((tile?.kind === 'game' || tile?.kind === 'cloudGame') && tile.game.background) {
     return <Image source={{ uri: tile.game.background }} style={StyleSheet.absoluteFill} resizeMode="cover" />;
   }
+  if (tile?.kind === 'cloud' && cloud) return <cloud.CloudBackdrop />;
+  if (tile?.kind === 'gfn' && cloud) return <cloud.GfnBackdrop />;
   if (tile?.kind === 'home') {
     // « Console home » : ciel vert très sombre et ondes de signal centrées en (640, 190).
     return (
@@ -567,7 +667,7 @@ function Signal(props: { cx: number; cy: number; radii: number[]; opacities: num
 // ---------- Tuiles ----------
 
 // Ce que montrent les grandes tuiles spéciales en Shelf (libellé, détail, aperçu des jeux).
-type SpecialInfo = { consoleName: string | null; retroGames: RetroGame[]; xboxPosters: string[]; gamesCount: number };
+type SpecialInfo = { consoleName: string | null; retroGames: RetroGame[]; xboxPosters: string[]; gamesCount: number; cloudPosters: string[] };
 
 type TileProps = {
   tile: Tile;
@@ -585,7 +685,7 @@ type TileProps = {
 function TileView({ tile, selected, dimmed, cinema, vertical, width, height, special, onPress }: TileProps) {
   const focusColor = useFocusColor();
   const scale = width / 852; // les dessins du design sont en coordonnées 852 × 393
-  const poster = tile.kind === 'game' ? (tile.game.poster ?? tile.game.tile) : null;
+  const poster = tile.kind === 'game' || tile.kind === 'cloudGame' ? (tile.game.poster ?? tile.game.tile) : null;
 
   return (
     <Pressable
@@ -593,7 +693,7 @@ function TileView({ tile, selected, dimmed, cinema, vertical, width, height, spe
       style={[
         styles.tile,
         { width, height, boxShadow: selected ? focusRing(focusColor) : '0 6px 16px rgba(0,0,0,0.35)' },
-        !vertical && (tile.kind === 'library' || tile.kind === 'retro') && styles.libraryTile,
+        !vertical && (tile.kind === 'library' || tile.kind === 'retro' || tile.kind === 'cloud') && styles.libraryTile,
         cinema === 'rest' && { opacity: 0.72 },
         cinema === 'lifted' && { marginBottom: CINEMA_LIFT },
         dimmed && { opacity: 0.45 },
@@ -611,7 +711,20 @@ function TileView({ tile, selected, dimmed, cinema, vertical, width, height, spe
                 {tile.game.name}
               </Text>
             ))}
-          {tile.kind !== 'game' && <SpecialPoster kind={tile.kind} width={width} special={special} />}
+          {tile.kind === 'gfn' && cloud && <cloud.GfnTileArt width={width} height={height} vertical />}
+          {tile.kind === 'cloudGame' &&
+            cloud &&
+            (poster ? (
+              <PosterArt uri={poster} />
+            ) : (
+              <Text style={styles.tileName} numberOfLines={3}>
+                {tile.game.name}
+              </Text>
+            ))}
+          {tile.kind === 'cloudGame' && cloud && <cloud.CloudChip small={cinema !== null} />}
+          {(tile.kind === 'home' || tile.kind === 'retro' || tile.kind === 'cloud' || tile.kind === 'library') && (
+            <SpecialPoster kind={tile.kind} width={width} special={special} />
+          )}
         </View>
       ) : (
       <View style={styles.tileClip}>
@@ -640,6 +753,21 @@ function TileView({ tile, selected, dimmed, cinema, vertical, width, height, spe
 
         {tile.kind === 'retro' && <CartridgeIcon />}
 
+        {tile.kind === 'cloud' && cloud && <cloud.CloudPlayIcon />}
+
+        {tile.kind === 'gfn' && cloud && <cloud.GfnTileArt width={width} height={height} vertical={false} />}
+
+        {tile.kind === 'cloudGame' &&
+          cloud &&
+          (tile.game.tile ? (
+            <Image source={{ uri: tile.game.tile }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          ) : (
+            <Text style={styles.tileName} numberOfLines={2}>
+              {tile.game.name}
+            </Text>
+          ))}
+        {tile.kind === 'cloudGame' && cloud && <cloud.CloudChip />}
+
         {tile.kind === 'library' && (
           <View style={styles.libraryIcon}>
             {[0, 1, 2, 3].map((i) => (
@@ -656,7 +784,7 @@ function TileView({ tile, selected, dimmed, cinema, vertical, width, height, spe
 // Console home, Retro et All games en affiche (maquette du 31/10/2026) : une grande tuile avec une seule icône
 // paraîtrait vide, elles montrent leur nom, un détail et, pour Retro et All games, un aperçu des jeux.
 // Tailles proportionnelles à la largeur de la tuile (84 à 156 pt).
-function SpecialPoster({ kind, width, special }: { kind: 'home' | 'retro' | 'library'; width: number; special: SpecialInfo }) {
+function SpecialPoster({ kind, width, special }: { kind: 'home' | 'retro' | 'cloud' | 'library'; width: number; special: SpecialInfo }) {
   const tiles = useTiles();
   const w = width / 100; // 1 % de la largeur
   const label = { fontSize: Math.max(11, 11 * w), lineHeight: Math.max(13, 13 * w) };
@@ -667,13 +795,18 @@ function SpecialPoster({ kind, width, special }: { kind: 'home' | 'retro' | 'lib
       ? { title: 'Console home', detail: special.consoleName ?? 'Xbox' }
       : kind === 'retro'
         ? { title: 'Retro', detail: special.retroGames.length ? count(special.retroGames.length) : 'Add your games' }
-        : { title: 'All games', detail: special.gamesCount ? count(special.gamesCount) : 'On your Xbox' };
+        : kind === 'cloud'
+          ? { title: 'Cloud', detail: 'Xbox · GeForce NOW' }
+          : { title: 'All games', detail: special.gamesCount ? count(special.gamesCount) : 'On your Xbox' };
 
   return (
     <View style={[StyleSheet.absoluteFill, kind === 'home' ? styles.homePoster : styles.glassPoster]}>
       {kind === 'home' && (
         <Signal cx={50 * w} cy={56 * w} radii={[12, 22, 33, 45].map((r) => r * w)} opacities={[0.55, 0.43, 0.31, 0.19]} stroke={1.2} dot={3.4 * w} glow={0} />
       )}
+
+      {/* Cloud : le ciel, et ce qu'il y a dedans en petite affiche (src/cloud/art.tsx). */}
+      {kind === 'cloud' && cloud && <cloud.CloudPosterArt width={width} height={width * 1.5} posters={special.cloudPosters} />}
 
       {/* Retro : trois jeux en éventail ; sans jeu, la cartouche. */}
       {kind === 'retro' &&
@@ -764,8 +897,10 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   // Même police que Classic et Shelf (Figtree ExtraBold), plus grande (choix du 26/11/2026).
-  cinemaTitle: {
+  cinemaTitleRow: {
     marginTop: 6,
+  },
+  cinemaTitle: {
     fontSize: 34,
     lineHeight: 40,
     letterSpacing: -0.5,
@@ -905,6 +1040,15 @@ const styles = StyleSheet.create({
   info: {
     marginTop: 16,
     paddingHorizontal: layout.sideMargin,
+  },
+  // Titre et, sur la tuile Cloud, la pastille NEW à côté.
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  titleText: {
+    flexShrink: 1,
   },
   title: {
     color: colors.white,

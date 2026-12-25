@@ -64,8 +64,10 @@ final class GameCubeSession {
 
   // Taille de la vue (en points) : Dolphin garde lui-même les proportions du jeu, bandes noires comprises.
   // Netteté de l'écran : 2 en 1× (assez net, moins lourd), 3 (celle de l'iPhone) dès 2× pour en voir le détail.
-  func layout(size: CGSize) {
-    gc_layout(Double(size.width), Double(size.height), resolution >= 2 ? 3 : 2)
+  // Sur la télé (tvScale) : exactement ses pixels, pour une image ni agrandie ni réduite par iOS.
+  func layout(size: CGSize, tvScale: CGFloat? = nil) {
+    let scale: CGFloat = tvScale ?? (resolution >= 2 ? 3 : 2)
+    gc_layout(Double(size.width), Double(size.height), Double(scale))
   }
 
   // Résolution interne (efb_scale de Dolphin : 1 = celle de la console, 2, 3), avant ou pendant la partie.

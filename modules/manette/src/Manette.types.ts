@@ -28,9 +28,22 @@ export type TriggerEvent = {
   value: number; // 0 (relâchée) à 1 (enfoncée à fond)
 };
 
+// Télé branchée (câble ou AirPlay) : taille de l'app sur la télé, en points (852 de large).
+export type TvEvent = {
+  connected: boolean;
+  width?: number;
+  height?: number;
+  // Diagnostic : mode de la télé (pixels), images par seconde, pixels de la télé par point de l'app.
+  modeWidth?: number;
+  modeHeight?: number;
+  fps?: number;
+  drawScale?: number;
+};
+
 export type ManetteModuleEvents = {
   onConnectionChange: (event: ConnectionEvent) => void;
   onButton: (event: ButtonEvent) => void;
   onStick: (event: StickEvent) => void;
   onTrigger: (event: TriggerEvent) => void;
+  onTvChange: (event: TvEvent) => void;
 };

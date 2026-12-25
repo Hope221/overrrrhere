@@ -8,6 +8,7 @@ import { loadPlaytime } from './src/playtime';
 import { loadRetroLibrary, syncRomFolder } from './src/retro/library';
 import { loadSettings } from './src/settings';
 import { loadTiles } from './src/tiles';
+import { startTv } from './src/tv';
 import { useAppFonts } from './src/ui/fonts';
 import { loadXboxCache } from './src/xbox/cache';
 import { InputProvider } from './src/ui/input';
@@ -23,6 +24,7 @@ export default function App() {
       syncRomFolder(); // jeux du dossier iCloud, sans attendre
     });
     preloadSounds();
+    startTv(); // télé, selon EXPO_PUBLIC_TV_TEST (src/tv.ts)
   }, []);
 
   return (

@@ -35,6 +35,7 @@ export type RetroViewProps = {
   // DS, 3DS : [x, y, largeur, hauteur] de l'écran du haut, puis de l'écran du bas, en points dans la vue,
   // puis l'arrondi des coins (src/retro/dsLayout.ts). null = une seule image, comme les autres systèmes.
   dualScreen?: number[] | null;
+  stylus?: boolean; // télé : stylet DS / 3DS au stick droit, RT touche
   gameCube?: boolean; // jeu GameCube : le cœur Dolphin (pas libretro), à poser avec romPath
   // Résolution interne (1, 2 ou 3) : 3DS au lancement (citra_resolution_factor) ; GameCube et Wii : efb_scale,
   // aussi pendant la partie.

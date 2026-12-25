@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { TouchControls, useSettings } from './settings';
+import { useOnTv } from './tv';
 import { useController } from './ui/device';
 
 // Contrôles tactiles pendant le stream (TouchStream.dc.html) : affichés ou non.
@@ -32,8 +33,31 @@ export function useTouchMode(): TouchMode {
   return session ?? FROM_SETTING[touchControls];
 }
 
+// Sur la télé, jamais : elle ne se touche pas (« Play on iPhone » ramène l'app sur le téléphone, avec eux).
 export function useTouchControlsVisible(): boolean {
   const mode = useTouchMode();
   const controller = useController();
+  const onTv = useOnTv();
+  if (onTv) return false;
   return mode === 'On' || (mode === 'Auto' && !controller.connected);
+}
+
+// GeForce NOW (src/cloud/GfnScreen.tsx) : le jeu tourne dans la page de NVIDIA, qui lit elle-même la manette et a ses
+// propres contrôles tactiles. Tant qu'elle est ouverte, Root ne montre pas « Connect your controller » par-dessus,
+// comme pendant le stream Xbox ou un jeu rétro.
+let webGameOpen = false;
+
+export function setWebGameOpen(open: boolean) {
+  webGameOpen = open;
+  listeners.forEach((listener) => listener());
+}
+
+export function useWebGameOpen(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => webGameOpen,
+  );
 }

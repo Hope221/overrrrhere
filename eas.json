@@ -10,18 +10,31 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_SUCCES": "1",
-        "EXPO_PUBLIC_STREAM_DIAG": "1"
+        "EXPO_PUBLIC_STREAM_DIAG": "1",
+        "EXPO_PUBLIC_CLOUD_TEST": "1",
+        "EXPO_PUBLIC_TV_TEST": "1"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_SUCCES": "1",
-        "EXPO_PUBLIC_STREAM_DIAG": "1"
+        "EXPO_PUBLIC_STREAM_DIAG": "1",
+        "EXPO_PUBLIC_CLOUD_TEST": "1",
+        "EXPO_PUBLIC_TV_TEST": "1"
       }
     },
+    "repetition": {
+      "extends": "production",
+      "distribution": "internal",
+      "autoIncrement": false
+    },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_CLOUD_TEST": "1",
+        "EXPO_PUBLIC_TV_TEST": "1"
+      }
     }
   },
   "submit": {

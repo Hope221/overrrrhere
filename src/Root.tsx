@@ -4,6 +4,8 @@ import { View } from 'react-native';
 import { stopStartupMelody } from './feedback';
 import { NoController } from './screens/NoController';
 import { useController } from './ui/device';
+import { useWebGameOpen } from './touch';
+import { setTvClock24, useOnTv } from './tv';
 
 import { HomeScreen } from './screens/HomeScreen';
 import { PlayScreen, PlayTarget } from './screens/PlayScreen';
@@ -76,17 +78,31 @@ export function Root() {
   // No controller : par-dessus tout écran du launcher (sauf le splash) tant qu'aucune manette n'est connectée.
   // « Play with touch controls » le masque jusqu'à la prochaine connexion de la manette.
   // Pendant le stream, c'est PlayScreen qui le gère (les contrôles tactiles le remplacent).
+  // Dans GeForce NOW non plus : la page de NVIDIA a ses propres contrôles tactiles.
   const controller = useController();
+  const webGameOpen = useWebGameOpen();
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     if (controller.connected) setDismissed(false);
   }, [controller.connected]);
-  const showNoController = !controller.connected && !dismissed && screen.name !== 'splash' && screen.name !== 'play' && screen.name !== 'retroPlay';
+  const showNoController = !controller.connected && !dismissed && screen.name !== 'splash' && screen.name !== 'play' && screen.name !== 'retroPlay' && !webGameOpen;
+  // Sur la télé (maquette « overrrrhere · Télé ») : par-dessus tout, même en jeu, tant qu'il n'y a pas de manette ;
+  // le jeu rétro se met en pause (RetroPlayScreen). L'iPhone propose « Play on iPhone » (TvRest.swift).
+  const onTv = useOnTv();
+  const inGame = screen.name === 'play' || screen.name === 'retroPlay' || webGameOpen;
+  const showTvNoController = onTv && !controller.connected && screen.name !== 'splash';
+
+  // Heure de l'écran au repos de l'iPhone, au format choisi dans Appearance.
+  useEffect(() => setTvClock24(settings.clock24), [settings.clock24]);
 
   return (
     <View style={{ flex: 1 }}>
       {renderScreen()}
-      {showNoController && <NoController onContinueWithTouch={() => setDismissed(true)} />}
+      {showTvNoController ? (
+        <NoController tv={{ paused: screen.name === 'retroPlay', inGame }} />
+      ) : (
+        showNoController && <NoController onContinueWithTouch={() => setDismissed(true)} />
+      )}
     </View>
   );
 

@@ -1,11 +1,9 @@
-import { useEventListener } from 'expo';
 import { BlurView } from 'expo-blur';
 import { useKeepAwake } from 'expo-keep-awake';
 import { ReactElement, useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { RTCView } from 'react-native-webrtc';
 
-import Manette from '../../modules/manette';
 import * as Network from 'expo-network';
 
 import { playReadyChime, rumble } from '../feedback';
@@ -21,8 +19,9 @@ import { useInput } from '../ui/input';
 import { colors, fonts, layout } from '../ui/theme';
 import { ensureAwake, turnOff } from '../xbox/consoles';
 import { InstalledGame, launchGame } from '../xbox/games';
-import { BUTTON_BITS, EMPTY_PAD, PadState, StreamPlayer, describeCandidates } from '../xbox/stream/player';
+import { StreamPlayer, describeCandidates } from '../xbox/stream/player';
 import { ConsoleNotReachedError, StreamSession } from '../xbox/stream/session';
+import { useStreamPad } from '../xbox/stream/usePad';
 import { Background } from './HomeScreen';
 import { NoController } from './NoController';
 import { TouchStream } from './TouchStream';
@@ -38,11 +37,10 @@ export type PlayTarget = {
 
 type Step = 'wake' | 'launch' | 'connect' | 'playing';
 
-const COMBO_WINDOW = 120; // ms : View et Menu sont retenus ce temps pour détecter View + Menu
-const TOUCH_MODES: TouchMode[] = ['Auto', 'On', 'Off']; // ligne « Touch controls » du panneau
+export const TOUCH_MODES: TouchMode[] = ['Auto', 'On', 'Off']; // ligne « Touch controls » du panneau
 
 // Vraie raison de l'échec sur l'écran Launch problem : builds de test seulement (eas.json), jamais en production.
-const STREAM_DIAG = __DEV__ || process.env.EXPO_PUBLIC_STREAM_DIAG === '1';
+export const STREAM_DIAG = __DEV__ || process.env.EXPO_PUBLIC_STREAM_DIAG === '1';
 
 // Une tentative de lancement. « Try again », « Reconnect » et « Play anyway » en démarrent une nouvelle.
 type Attempt = { n: number; skipWifi: boolean; skipLaunch: boolean };
@@ -59,8 +57,6 @@ export function PlayScreen({ target, onExit, onSignIn }: { target: PlayTarget; o
   const player = useRef<StreamPlayer | null>(null);
   const session = useRef<StreamSession | null>(null);
   const wasPlaying = useRef(false); // le stream a-t-il déjà démarré ? (coupure = « dropped », sinon « offline »)
-  const pad = useRef<PadState>(EMPTY_PAD);
-  const held = useRef<{ button: 'View' | 'Menu'; timer: ReturnType<typeof setTimeout> } | null>(null);
   const overlay = useRef(new Animated.Value(1)).current;
   const touchMode = useTouchMode();
   const touchVisible = useTouchControlsVisible();
@@ -192,7 +188,6 @@ export function PlayScreen({ target, onExit, onSignIn }: { target: PlayTarget; o
     return () => {
       cancelled = true;
       appState.remove();
-      if (held.current) clearTimeout(held.current.timer);
       p.destroy();
       session.current?.stop();
       session.current = null;
@@ -213,79 +208,14 @@ export function PlayScreen({ target, onExit, onSignIn }: { target: PlayTarget; o
     Animated.timing(overlay, { toValue: step === 'playing' ? 0 : 1, duration: 250, useNativeDriver: true }).start();
   }, [step, overlay]);
 
-  // ---------- Manette vers la console ----------
+  // ---------- Manette vers la console (src/xbox/stream/usePad.ts, partagé avec le cloud) ----------
   const playing = step === 'playing' && !issue && panel === null;
-
-  function send(next: PadState) {
-    pad.current = next;
-    player.current?.setPad(next);
-  }
-
-  function setBit(button: keyof typeof BUTTON_BITS, pressed: boolean) {
-    const bit = BUTTON_BITS[button];
-    send({ ...pad.current, buttons: pressed ? pad.current.buttons | bit : pad.current.buttons & ~bit });
-  }
-
-  function setTrigger(trigger: 'LT' | 'RT', value: number) {
-    send({ ...pad.current, [trigger === 'LT' ? 'leftTrigger' : 'rightTrigger']: value });
-  }
-
-  // x, y : -1 à 1, convention de PadState (bas = +1).
-  function setStick(stick: 'LS' | 'RS', x: number, y: number) {
-    if (stick === 'LS') send({ ...pad.current, leftX: x, leftY: y });
-    else send({ ...pad.current, rightX: x, rightY: y });
-  }
+  const { setBit, setTrigger, setStick, release } = useStreamPad(player, playing, openPanel);
 
   function openPanel() {
-    send(EMPTY_PAD); // le jeu ne doit pas continuer à recevoir un bouton enfoncé
+    release(); // le jeu ne doit pas continuer à recevoir un bouton enfoncé
     setPanel(0);
   }
-
-  useEventListener(Manette, 'onButton', (event) => {
-    if (!playing || event.button === 'LT' || event.button === 'RT') return;
-
-    // View + Menu : réservé à l'app. Chacun est retenu 120 ms pour voir si l'autre suit.
-    if (event.button === 'View' || event.button === 'Menu') {
-      const button = event.button;
-      if (event.pressed) {
-        if (held.current && held.current.button !== button) {
-          clearTimeout(held.current.timer);
-          held.current = null;
-          openPanel();
-          return;
-        }
-        held.current = {
-          button,
-          timer: setTimeout(() => {
-            held.current = null;
-            setBit(button, true);
-          }, COMBO_WINDOW),
-        };
-      } else if (held.current?.button === button) {
-        // Appui bref : on transmet quand même l'appui, puis le relâchement.
-        clearTimeout(held.current.timer);
-        held.current = null;
-        setBit(button, true);
-        setTimeout(() => setBit(button, false), 50);
-      } else {
-        setBit(button, false);
-      }
-      return;
-    }
-
-    setBit(event.button, event.pressed);
-  });
-
-  useEventListener(Manette, 'onStick', (event) => {
-    if (!playing) return;
-    // GameController : haut = +1 ; PadState suit la convention du navigateur (haut = -1).
-    setStick(event.stick, event.x, -event.y);
-  });
-
-  useEventListener(Manette, 'onTrigger', (event) => {
-    if (!playing) return;
-    setTrigger(event.trigger, event.value);
-  });
 
   // ---------- Panneau du stream ----------
   const actions = [
@@ -437,7 +367,7 @@ function LaunchView({ target, step, onCancel }: { target: PlayTarget; step: Step
 }
 
 // Vérifications en haut à droite : Wi-Fi, batterie, manette (coche verte quand c'est bon).
-function Checks() {
+export function Checks() {
   const wifi = useWifi();
   const battery = useBattery();
   const controller = useController();
@@ -458,7 +388,7 @@ function Checks() {
   );
 }
 
-function StepRow({ label, status }: { label: string; status: 'done' | 'active' | 'pending' | 'failed' }) {
+export function StepRow({ label, status }: { label: string; status: 'done' | 'active' | 'pending' | 'failed' }) {
   return (
     <View style={styles.step}>
       {status === 'done' && (
@@ -477,7 +407,7 @@ function StepRow({ label, status }: { label: string; status: 'done' | 'active' |
 }
 
 // Rond qui tourne (0,9 s par tour), bordure 2 pt dont le haut en blanc.
-function Spinner() {
+export function Spinner() {
   const turn = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: true }));
@@ -490,9 +420,18 @@ function Spinner() {
 
 // ---------- Stream ----------
 
-type Action = { label: string; Icon: (props: { color: string }) => ReactElement; run: () => void; value?: string };
+export type Action = { label: string; Icon: (props: { color: string }) => ReactElement; run: () => void; value?: string };
 
-function StreamPanel(props: { title: string; consoleName: string; startedAt: number | null; actions: Action[]; selected: number; onSelect: (i: number) => void }) {
+// Aussi le menu de GeForce NOW (src/cloud/GfnScreen.tsx) : sans nom de console, avec ses propres notes en bas.
+export function StreamPanel(props: {
+  title: string;
+  consoleName?: string;
+  startedAt: number | null;
+  actions: Action[];
+  selected: number;
+  onSelect: (i: number) => void;
+  notes?: string[];
+}) {
   const battery = useBattery();
   const minutes = props.startedAt ? Math.max(1, Math.round((Date.now() - props.startedAt) / 60_000)) : 0;
   const details = [props.consoleName, `${minutes} min`, battery.percent !== null ? `Battery ${battery.percent}%` : null].filter(Boolean).join(' · ');
@@ -526,14 +465,20 @@ function StreamPanel(props: { title: string; consoleName: string; startedAt: num
         </View>
 
         <View style={{ flexGrow: 1 }} />
-        <Text style={styles.panelNote}>Game keeps running</Text>
+        <View style={styles.panelNotes}>
+          {(props.notes ?? ['Game keeps running']).map((note) => (
+            <Text key={note} style={styles.panelNote}>
+              {note}
+            </Text>
+          ))}
+        </View>
       </View>
     </>
   );
 }
 
 // Pastille « Battery at 20% · Plug in to keep playing » (variante de Stream.dc.html).
-function LowBatteryPill() {
+export function LowBatteryPill() {
   const battery = useBattery();
   if (!battery.low) return null;
   return (
@@ -737,6 +682,9 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.55)',
     fontFamily: fonts.medium,
     fontSize: 13,
+  },
+  panelNotes: {
+    gap: 4,
   },
   panelNote: {
     paddingHorizontal: 12,

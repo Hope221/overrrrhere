@@ -4,16 +4,25 @@ import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-nativ
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { useSettings } from '../settings';
+import { useOnTv } from '../tv';
 import { useBattery, useClock } from '../ui/device';
 import { colors, fonts, layout } from '../ui/theme';
 
 // No controller (design/ecrans/NoController.dc.html) : affiché par-dessus l'écran en cours tant
 // qu'aucune manette n'est connectée. Disparaît dès qu'elle est détectée, ou avec « Play with touch controls »
 // (navigation au toucher sur le launcher, contrôles tactiles pendant le stream : voir Root.tsx).
+// Sur la télé (maquette « overrrrhere · Télé », écran « Télé · manette perdue ») : une seule fois pour toute l'app,
+// posée par Root par-dessus tout, avec `tv` ; les autres (stream, jeu rétro) ne s'affichent pas. Pas de lien vers les
+// contrôles tactiles (la télé ne se touche pas) : c'est l'iPhone qui propose « Play on iPhone ».
 
-export function NoController({ onContinueWithTouch }: { onContinueWithTouch: () => void }) {
+type TvInfo = { paused: boolean; inGame: boolean }; // jeu rétro en pause ; une partie est en cours (rétro, stream, cloud)
+
+export function NoController({ onContinueWithTouch, tv }: { onContinueWithTouch?: () => void; tv?: TvInfo }) {
   const battery = useBattery();
   const clock = useClock();
+  const onTv = useOnTv();
+  if (onTv && !tv) return null;
+  if (tv) return <TvNoController tv={tv} clock={clock} />;
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -35,9 +44,47 @@ export function NoController({ onContinueWithTouch }: { onContinueWithTouch: () 
 
         <View style={{ flexGrow: 1 }} />
 
-        <Pressable onPress={onContinueWithTouch} style={styles.link}>
+        <Pressable onPress={() => onContinueWithTouch?.()} style={styles.link}>
           <Text style={styles.linkText}>Play with touch controls</Text>
         </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function TvNoController({ tv, clock }: { tv: TvInfo; clock: string }) {
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <BlurView intensity={80} tint="dark" style={StyleSheet.absoluteFill} />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,8,10,0.72)' }]} />
+
+      <View style={[styles.layout, { paddingTop: 18, paddingBottom: 24 }]}>
+        <View style={[styles.status, { justifyContent: 'space-between' }]}>
+          {tv.paused ? (
+            <View style={styles.pausedChip}>
+              <Svg width={10} height={10} viewBox="0 0 10 10">
+                <Rect x={1.5} y={1} width={2.4} height={8} rx={0.8} fill={colors.white} />
+                <Rect x={6.1} y={1} width={2.4} height={8} rx={0.8} fill={colors.white} />
+              </Svg>
+              <Text style={styles.pausedText}>Game paused</Text>
+            </View>
+          ) : (
+            <View />
+          )}
+          <Text style={styles.clock}>{clock}</Text>
+        </View>
+
+        <View style={{ flexGrow: 1 }} />
+
+        <Illustration />
+        <Text style={[styles.title, styles.tvTitle]}>Connect your controller</Text>
+        <Text style={[styles.text, styles.tvText]}>
+          {tv.inGame ? 'Your game picks up right where you left it' : "The launcher opens as soon as it's detected"}
+        </Text>
+
+        <View style={{ flexGrow: 1 }} />
+
+        <Text style={styles.tvFooter}>No controller? Your iPhone can take over.</Text>
       </View>
     </View>
   );
@@ -149,6 +196,38 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: 14,
     lineHeight: 20,
+    textAlign: 'center',
+  },
+  pausedChip: {
+    height: 26,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  pausedText: {
+    color: colors.white,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+  },
+  tvTitle: {
+    marginTop: 26,
+    fontSize: 28,
+    lineHeight: 34,
+    letterSpacing: -0.28,
+  },
+  tvText: {
+    marginTop: 6,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  tvFooter: {
+    color: 'rgba(255,255,255,0.6)',
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
     textAlign: 'center',
   },
   link: {

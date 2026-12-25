@@ -2,9 +2,12 @@ import { File, Paths } from 'expo-file-system';
 
 import { XhomeToken, getConsoleTransferToken, getXhomeToken } from '../auth';
 
-// Session de stream « xHome » avec la console.
+// Session de stream « xHome » avec la console, ou « cloud » avec un serveur de Microsoft (Xbox Cloud Gaming,
+// builds de test : src/cloud/xcloud.ts). Les deux suivent les mêmes étapes, seul le chemin change.
 // Source : Greenlight (branche main-v2) packages/desktop/main/helpers/xcloudapi.ts et streammanager.ts
-// (vérifié le 2026-09-23). NON OFFICIEL : Microsoft peut changer ce service sans prévenir.
+// (vérifié le 2026-09-23, revérifié pour le cloud le 28/11/2026). NON OFFICIEL : Microsoft peut changer ce service sans prévenir.
+
+export type SessionKind = 'home' | 'cloud';
 
 export type IceCandidate = {
   candidate: string;
@@ -38,24 +41,54 @@ const DEVICE_INFO = JSON.stringify({
 // vu le 19/11/2026). Côté Microsoft ou console, l'app Xbox officielle échoue aussi (Greenlight issues #957, #1498).
 export class ConsoleNotReachedError extends Error {}
 
+// Microsoft a refusé la session (état « Failed ») : code et message de Microsoft gardés pour le cloud,
+// qui en déduit le message à afficher (src/cloud/CloudPlayScreen.tsx).
+export class SessionFailedError extends Error {
+  constructor(
+    message: string,
+    readonly details: string,
+  ) {
+    super(message);
+  }
+}
+
+// Requête refusée par le serveur de session (code HTTP gardé pour le cloud).
+export class SessionRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(message);
+  }
+}
+
+// Pendant l'attente : état de Microsoft, et temps d'attente estimé dans la file du cloud (en secondes).
+export type SessionProgress = { state: string; waitSeconds: number | null };
+
 export class StreamSession {
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
 
   private constructor(
     private token: XhomeToken,
     readonly id: string,
+    readonly kind: SessionKind,
   ) {}
 
   // 1. Demande l'ouverture d'un stream avec la console (serverId = id de la console, étape 3).
   static async start(serverId: string): Promise<StreamSession> {
-    const token = await getXhomeToken();
-    await closeLeftoverSession(token);
+    return StreamSession.open('home', await getXhomeToken(), { serverId });
+  }
+
+  // Cloud : titleId = identifiant du jeu chez Xbox Cloud Gaming, token = jeton de l'offre cloud.
+  static async open(kind: SessionKind, token: XhomeToken, target: { serverId?: string; titleId?: string }): Promise<StreamSession> {
+    await closeLeftoverSession(kind, token);
     const result = await request(
       token,
       'POST',
-      '/v5/sessions/home/play',
+      `/v5/sessions/${kind}/play`,
       {
-        titleId: '',
+        titleId: target.titleId ?? '',
         systemUpdateGroup: '',
         clientSessionId: '',
         settings: {
@@ -68,7 +101,7 @@ export class StreamSession {
           sdkType: 'web',
           osName: 'windows',
         },
-        serverId,
+        serverId: target.serverId ?? '',
         fallbackRegionNames: [],
       },
       { 'X-MS-Device-Info': DEVICE_INFO },
@@ -76,33 +109,42 @@ export class StreamSession {
 
     const id = String(result.sessionPath).split('/').filter(Boolean).pop();
     if (!id) throw new Error('Session de stream sans identifiant.');
-    rememberOpenSession(id);
-    return new StreamSession(token, id);
+    rememberOpenSession(kind, id);
+    return new StreamSession(token, id, kind);
   }
 
-  // 2. Attend que la console soit prête (« Provisioned »), en l'autorisant au passage.
-  async waitUntilReady(onState: (state: string) => void): Promise<void> {
-    const deadline = Date.now() + 120_000;
+  // 2. Attend que la console (ou le serveur du cloud) soit prête (« Provisioned »), en l'autorisant au passage.
+  // Cloud : « WaitingForResources » = file d'attente de Microsoft ; l'attente dure alors tant que la file
+  // avance (30 min au plus), au lieu de 2 min.
+  async waitUntilReady(onState: (progress: SessionProgress) => void): Promise<void> {
+    const start = Date.now();
+    let deadline = start + 120_000;
     let authorized = false;
 
     while (Date.now() < deadline) {
       const result = await this.call('GET', '/state');
       const state: string = result?.state ?? '';
-      onState(state);
+      const wait = Number(result?.estimatedTotalWaitTimeInSeconds);
+      onState({ state, waitSeconds: Number.isFinite(wait) && wait > 0 ? wait : null });
 
       if (state === 'Provisioned') return;
       if (state === 'Failed') {
         const details = result?.errorDetails ? JSON.stringify(result.errorDetails) : '';
         if (/WNS|WaitingForServerToRegister/i.test(details)) throw new ConsoleNotReachedError(`Refus : ${details.slice(0, 200)}`);
-        throw new Error(details ? `Refus : ${details.slice(0, 200)}` : 'La console a refusé la session.');
+        throw new SessionFailedError(details ? `Refus : ${details.slice(0, 200)}` : 'La console a refusé la session.', details);
       }
       if (state === 'ReadyToConnect' && !authorized) {
         await this.call('POST', '/connect', { userToken: await getConsoleTransferToken() });
         authorized = true;
       }
+      if (state === 'WaitingForResources') {
+        deadline = Math.min(start + 30 * 60_000, Math.max(deadline, Date.now() + 120_000));
+        await sleep(3000);
+        continue;
+      }
       await sleep(1000);
     }
-    throw new Error('La console ne répond pas (délai dépassé).');
+    throw new Error(this.kind === 'cloud' ? 'Le serveur du cloud ne répond pas (délai dépassé).' : 'La console ne répond pas (délai dépassé).');
   }
 
   // 3. Échange l'offre vidéo (SDP) et renvoie la réponse de la console.
@@ -150,12 +192,12 @@ export class StreamSession {
     this.keepaliveTimer = null;
     // Si Microsoft n'a pas pu être prévenu, la session reste notée et sera fermée au prochain lancement.
     await this.call('DELETE', '')
-      .then(() => forgetOpenSession(this.id))
+      .then(() => forgetOpenSession(this.kind, this.id))
       .catch(() => {});
   }
 
   private call(method: string, suffix: string, body?: object) {
-    return request(this.token, method, `/v5/sessions/home/${this.id}${suffix}`, body);
+    return request(this.token, method, `/v5/sessions/${this.kind}/${this.id}${suffix}`, body);
   }
 
   // Le serveur répond « 204 » tant que la réponse n'est pas prête : on réessaie (750 ms, comme Greenlight).
@@ -172,19 +214,20 @@ export class StreamSession {
 
 // Dernière session ouverte, notée sur l'iPhone. iOS ne prévient pas l'app quand on la ferme de force :
 // impossible de fermer la session à ce moment-là, on le fait donc au lancement suivant du stream.
-const openSessionFile = () => new File(Paths.document, 'xbox-open-session.txt');
+// Une note pour la console, une pour le cloud (une session cloud restée ouverte compterait des heures de jeu).
+const openSessionFile = (kind: SessionKind) => new File(Paths.document, kind === 'home' ? 'xbox-open-session.txt' : 'xcloud-open-session.txt');
 
-function rememberOpenSession(id: string) {
+function rememberOpenSession(kind: SessionKind, id: string) {
   try {
-    openSessionFile().write(id);
+    openSessionFile(kind).write(id);
   } catch {
     // Disque plein : la session se fermera seule côté Microsoft.
   }
 }
 
-async function readOpenSession(): Promise<string | null> {
+async function readOpenSession(kind: SessionKind): Promise<string | null> {
   try {
-    const file = openSessionFile();
+    const file = openSessionFile(kind);
     return file.exists ? await file.text() : null;
   } catch {
     return null;
@@ -192,22 +235,22 @@ async function readOpenSession(): Promise<string | null> {
 }
 
 // Seulement si c'est bien cette session : une nouvelle a pu être notée entre-temps.
-async function forgetOpenSession(id: string) {
+async function forgetOpenSession(kind: SessionKind, id: string) {
   try {
-    if ((await readOpenSession()) === id) openSessionFile().delete();
+    if ((await readOpenSession(kind)) === id) openSessionFile(kind).delete();
   } catch {
     // Sans effet : au pire, une session déjà fermée sera refermée au prochain lancement.
   }
 }
 
 // Ferme la session laissée ouverte (3 s au plus, pour ne jamais retarder le lancement plus longtemps).
-async function closeLeftoverSession(token: XhomeToken) {
-  const id = await readOpenSession();
+async function closeLeftoverSession(kind: SessionKind, token: XhomeToken) {
+  const id = await readOpenSession(kind);
   if (!id) return;
-  await Promise.race([request(token, 'DELETE', `/v5/sessions/home/${id}`), sleep(3000)]).catch((e) => {
+  await Promise.race([request(token, 'DELETE', `/v5/sessions/${kind}/${id}`), sleep(3000)]).catch((e) => {
     console.warn('[Stream] session précédente non fermée :', e instanceof Error ? e.message : e);
   });
-  await forgetOpenSession(id);
+  await forgetOpenSession(kind, id);
 }
 
 async function request(token: XhomeToken, method: string, path: string, body?: object, headers?: object) {
@@ -224,7 +267,7 @@ async function request(token: XhomeToken, method: string, path: string, body?: o
 
   if (res.status === 204) return null;
   const text = await res.text();
-  if (!res.ok) throw new Error(`Stream : ${method} ${path.split('/').pop()} a échoué (${res.status}) ${text.slice(0, 160)}`);
+  if (!res.ok) throw new SessionRequestError(`Stream : ${method} ${path.split('/').pop()} a échoué (${res.status}) ${text.slice(0, 160)}`, res.status, text.slice(0, 400));
   try {
     return JSON.parse(text);
   } catch {

@@ -30,6 +30,7 @@ final class RetroView: ExpoView {
   private let scanline = CALayer()
   private let audio = RetroAudio()
   private var displayLink: CADisplayLink?
+  private var linkScreen: UIScreen? // écran dont displayLink suit la cadence (iPhone ou télé)
   private var lastImage: CGImage?
   private var frameLines: CGFloat = 224
 
@@ -54,6 +55,18 @@ final class RetroView: ExpoView {
   // 3DS : stick gauche analogique (Circle Pad), ZL / ZR ; écran du bas centré sous celui du haut (80 % de sa largeur).
   private var threeDS = false
   private var bottomScreenWidth: CGFloat = 1
+
+  // Télé (maquette « overrrrhere · Télé », Télé · DS / 3DS, 28/11/2026) : la télé ne se touche pas, l'écran du bas
+  // se vise au stick droit (un petit rond, effacé après 2 s sans bouger) et RT touche (tenu = glisser).
+  // 3DS : le stick droit et RT ne servent alors plus au stick C ni à ZR (quelques jeux New 3DS seulement).
+  private var stylus = false
+  private var stylusPoint = CGPoint(x: 0.5, y: 0.5) // de 0 à 1 sur l'écran du bas
+  private var stylusDown = false
+  private var stylusLastMove: CFTimeInterval = 0
+  private var stylusLastTick: CFTimeInterval = 0
+  private var stylusShown = false
+  private let stylusDot = CALayer()
+  private var stylusActive: Bool { stylus && dualScreen != nil }
 
   private var running = false
   private var restartScheduled = false
@@ -101,6 +114,18 @@ final class RetroView: ExpoView {
     screen.addSublayer(scanlines)
     layer.addSublayer(topScreen.holder)
     layer.addSublayer(bottomScreen.holder)
+    stylusDot.bounds = CGRect(x: 0, y: 0, width: 18, height: 18)
+    stylusDot.cornerRadius = 9
+    stylusDot.borderWidth = 2
+    stylusDot.borderColor = UIColor.white.cgColor
+    stylusDot.backgroundColor = UIColor(white: 1, alpha: 0.25).cgColor
+    stylusDot.shadowColor = UIColor.black.cgColor
+    stylusDot.shadowOpacity = 0.55
+    stylusDot.shadowRadius = 4
+    stylusDot.shadowOffset = CGSize(width: 0, height: 2)
+    stylusDot.opacity = 0
+    stylusDot.zPosition = 1
+    bottomScreen.holder.addSublayer(stylusDot)
     topScreen.holder.isHidden = true
     bottomScreen.holder.isHidden = true
     gameCubeHost.actions = ["bounds": NSNull(), "position": NSNull()]
@@ -209,6 +234,18 @@ final class RetroView: ExpoView {
     setNeedsLayout()
   }
 
+  func setStylus(_ value: Bool) {
+    guard value != stylus else { return }
+    stylus = value
+    if stylusDown {
+      rf_set_touch_screen(false, 0, 0)
+      stylusDown = false
+    }
+    stylusLastTick = 0
+    stylusLastMove = value ? CACurrentMediaTime() : 0 // le rond se montre au départ, puis s'efface
+    showStylus(value)
+  }
+
   func setTouchOverImage(_ value: Bool) {
     touchOverImage = value
     setNeedsLayout()
@@ -235,7 +272,49 @@ final class RetroView: ExpoView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window == nil { stop() } else if !running { scheduleRestart() }
+    if window == nil {
+      // Télé (modules/manette/ios/TvDisplay.swift) : toute l'interface passe de la fenêtre de l'iPhone à celle de
+      // la télé (ou l'inverse) dans le même tour de boucle. On n'arrête le jeu que si la vue est vraiment partie,
+      // sinon brancher la télé relançait la partie. self est gardé jusque-là : l'arrêt (sauvegarde auto) a toujours lieu.
+      DispatchQueue.main.async {
+        if self.window == nil { self.stop() }
+      }
+    } else if !running {
+      scheduleRestart()
+    } else {
+      relinkDisplay() // le jeu suit maintenant la cadence de son nouvel écran
+      setNeedsLayout() // et son échelle (pixels de la télé ou de l'iPhone)
+    }
+  }
+
+  // Télé : échelle de dessin de la fenêtre de la télé (pixels de la télé par point de l'app), nil sur l'iPhone.
+  static func tvScale(for window: UIWindow?) -> CGFloat? {
+    guard let number = window?.layer.value(forKey: "overrrrhereDrawScale") as? NSNumber else { return nil }
+    return CGFloat(number.doubleValue)
+  }
+
+  // Une image du jeu par image de l'écran qui l'affiche : sur la télé, sa cadence à elle (celle de l'iPhone, qui
+  // n'est pas calée sur la télé, faisait sauter ou doubler des images de temps en temps).
+  // Télé en 50 Hz : la cadence de l'iPhone, sinon les jeux 2D (une image par tour) tourneraient à 50 images/s.
+  private func makeDisplayLink() -> CADisplayLink {
+    let target = DisplayLinkTarget(self)
+    let selector = #selector(DisplayLinkTarget.tick(_:))
+    let shown = window?.screen ?? UIScreen.main
+    let screen = shown.maximumFramesPerSecond >= 59 ? shown : UIScreen.main
+    let link = screen.displayLink(withTarget: target, selector: selector) ?? CADisplayLink(target: target, selector: selector)
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+    link.add(to: .main, forMode: .common)
+    linkScreen = screen
+    return link
+  }
+
+  private func relinkDisplay() {
+    guard let old = displayLink, let shown = window?.screen else { return }
+    let screen = shown.maximumFramesPerSecond >= 59 ? shown : UIScreen.main
+    guard screen !== linkScreen else { return }
+    old.invalidate()
+    lastTimestamp = 0
+    displayLink = makeDisplayLink()
   }
 
   // MARK: - Mise en page
@@ -269,7 +348,7 @@ final class RetroView: ExpoView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       gameCubeHost.frame = area
-      gameCube.layout(size: area.size)
+      gameCube.layout(size: area.size, tvScale: RetroView.tvScale(for: window))
       CATransaction.commit()
       screen.isHidden = true
       backdrop.isHidden = true
@@ -321,8 +400,11 @@ final class RetroView: ExpoView {
     screen.shadowPath = UIBezierPath(rect: screen.bounds).cgPath
     layoutScanlines()
     if let gpu = gpu {
+      // Image 3D aux pixels de l'écran qui l'affiche : sur la télé, ceux de la télé (sinon elle était préparée
+      // aux pixels de l'iPhone, ×3, puis réduite par iOS, donc adoucie).
+      let scale = RetroView.tvScale(for: window) ?? UIScreen.main.scale
+      if gpu.layer.contentsScale != scale { gpu.layer.contentsScale = scale }
       gpu.layer.frame = screen.bounds
-      let scale = gpu.layer.contentsScale
       gpu.pixelSize.current = CGSize(width: (frame.width * scale).rounded(), height: (frame.height * scale).rounded())
     }
     CATransaction.commit()
@@ -425,10 +507,7 @@ final class RetroView: ExpoView {
     setNeedsLayout()
     audio.start(sampleRate: sampleRate)
 
-    let link = CADisplayLink(target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.tick(_:)))
-    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
-    link.add(to: .main, forMode: .common)
-    displayLink = link
+    displayLink = makeDisplayLink()
     onStart()
   }
 
@@ -451,10 +530,7 @@ final class RetroView: ExpoView {
     session.start(path: path, options: gameCubeOptions) { [weak self] launched in
       guard let self = self, self.gameCube === session else { return }
       guard launched else { return self.failGameCube(session.lastError) }
-      let link = CADisplayLink(target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.tick(_:)))
-      link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
-      link.add(to: .main, forMode: .common)
-      self.displayLink = link
+      self.displayLink = self.makeDisplayLink()
     }
   }
 
@@ -510,6 +586,7 @@ final class RetroView: ExpoView {
   private func stop() {
     displayLink?.invalidate()
     displayLink = nil
+    linkScreen = nil
     if let session = gameCube {
       session.stop(autoSave: gameCubeStarted ? autoSaveStatePath : nil, image: autoSaveImagePath)
       session.layer.removeFromSuperlayer()
@@ -616,6 +693,7 @@ final class RetroView: ExpoView {
       return
     }
     guard running, !paused, !inBackground else { return }
+    updateStylus(at: link.timestamp)
 
     // Une image du jeu par image de l'écran (60 Hz) ; sur un écran 120 Hz, une sur deux.
     // Jeux 2D : après un à-coup, on ne rattrape pas d'un coup, le jeu ralentit un instant.
@@ -745,7 +823,7 @@ final class RetroView: ExpoView {
     press(RetroButton.l, pad.leftShoulder.isPressed)
     press(RetroButton.r, pad.rightShoulder.isPressed)
     if analog { press(RetroButton.l2, pad.leftTrigger.isPressed) }
-    if threeDS { press(RetroButton.r2, pad.rightTrigger.isPressed) }
+    if threeDS && !stylusActive { press(RetroButton.r2, pad.rightTrigger.isPressed) } // télé : RT touche
     press(RetroButton.up, pad.dpad.up.isPressed || (stickAsDpad && stick.yAxis.value > 0.5))
     press(RetroButton.down, pad.dpad.down.isPressed || (stickAsDpad && stick.yAxis.value < -0.5))
     press(RetroButton.left, pad.dpad.left.isPressed || (stickAsDpad && stick.xAxis.value < -0.5))
@@ -777,10 +855,51 @@ final class RetroView: ExpoView {
     func axis(_ value: Float) -> Int16 {
       Int16(max(-1, min(1, value)) * 32767)
     }
+    if stylusActive { // télé : le stick droit vise l'écran du bas (stylet), pas de stick C
+      return [axis(pad.leftThumbstick.xAxis.value), axis(-pad.leftThumbstick.yAxis.value), 0, 0]
+    }
     return [
       axis(pad.leftThumbstick.xAxis.value), axis(-pad.leftThumbstick.yAxis.value),
       axis(pad.rightThumbstick.xAxis.value), axis(-pad.rightThumbstick.yAxis.value),
     ]
+  }
+
+  // Stylet sur la télé (DS, 3DS), à chaque image de l'écran : le stick droit déplace le rond, plus lentement au début
+  // de sa course (pour viser juste), jusqu'à un écran entier par seconde à fond ; RT pose le stylet là où est le rond.
+  private func updateStylus(at now: CFTimeInterval) {
+    guard stylusActive, let bottom = dualScreen?.bottom, let pad = currentPad() else { return }
+    let dt = stylusLastTick == 0 ? 0 : min(now - stylusLastTick, 0.1)
+    stylusLastTick = now
+    let x = CGFloat(pad.rightThumbstick.xAxis.value)
+    let y = CGFloat(pad.rightThumbstick.yAxis.value)
+    let magnitude = hypot(x, y)
+    if magnitude > 0.15 {
+      let speed = 1.1 * pow((min(magnitude, 1) - 0.15) / 0.85, 1.6) / magnitude
+      let ratio = bottom.width / max(bottom.height, 1) // même vitesse en points dans les deux sens
+      stylusPoint.x = min(1, max(0, stylusPoint.x + x * speed * CGFloat(dt)))
+      stylusPoint.y = min(1, max(0, stylusPoint.y - y * speed * ratio * CGFloat(dt)))
+      stylusLastMove = now
+    }
+    let pressing = pad.rightTrigger.isPressed
+    if pressing { stylusLastMove = now }
+    if pressing || stylusDown { rf_set_touch_screen(pressing, Double(stylusPoint.x), Double(stylusPoint.y)) }
+    stylusDown = pressing
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    stylusDot.position = CGPoint(x: stylusPoint.x * bottom.width, y: stylusPoint.y * bottom.height)
+    stylusDot.backgroundColor = UIColor(white: 1, alpha: pressing ? 0.9 : 0.25).cgColor
+    CATransaction.commit()
+    showStylus(now - stylusLastMove < 2)
+  }
+
+  private func showStylus(_ visible: Bool) {
+    guard visible != stylusShown else { return }
+    stylusShown = visible
+    CATransaction.begin()
+    CATransaction.setAnimationDuration(visible ? 0.12 : 0.4)
+    stylusDot.opacity = visible ? 1 : 0
+    CATransaction.commit()
   }
 
   private func currentPad() -> GCExtendedGamepad? {
@@ -890,6 +1009,27 @@ private final class DisplayLinkTarget: NSObject {
 final class RetroAudio {
   private let engine = AVAudioEngine()
   private var source: AVAudioSourceNode?
+  private var configObserver: NSObjectProtocol?
+
+  // Sortie du son changée en pleine partie (télé branchée en AirPlay ou HDMI, écouteurs…) : iOS arrête le moteur
+  // audio, qu'il faut relancer pour qu'il suive la nouvelle sortie (sinon le son restait sur l'iPhone, 29/11/2026).
+  init() {
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      guard let self = self, self.source != nil, !self.engine.isRunning else { return }
+      self.engine.prepare()
+      do {
+        try self.engine.start()
+      } catch {
+        NSLog("[Retro] audio (nouvelle sortie): %@", error.localizedDescription)
+      }
+    }
+  }
+
+  deinit {
+    if let observer = configObserver { NotificationCenter.default.removeObserver(observer) }
+  }
 
   func start(sampleRate: Double) {
     stop()

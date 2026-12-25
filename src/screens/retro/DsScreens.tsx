@@ -20,10 +20,13 @@ type Props = {
   swapped: boolean;
   capture: boolean;
   controller: boolean; // manette connectée : rappels de boutons
+  // Télé (maquette « overrrrhere · Télé », Télé · DS / 3DS) : l'écran du bas se vise au stick droit (rond dessiné par
+  // le module natif), RT touche ; étiquette « Stylus » au lieu de « Touch », rappels en conséquence.
+  stylus?: boolean;
   onSwap: () => void;
 };
 
-export function DsScreens({ screens, layout, swapped, capture, controller, onSwap }: Props) {
+export function DsScreens({ screens, layout, swapped, capture, controller, stylus = false, onSwap }: Props) {
   const { top, bottom, radius, scale, hints, swap, focusHint, touchFocus } = screens;
   const down = useRef(false);
 
@@ -61,16 +64,24 @@ export function DsScreens({ screens, layout, swapped, capture, controller, onSwa
       >
         {label && (
           <View style={[styles.label, small ? styles.labelSmall : null]}>
-            <HandIcon size={small ? 10 : 11} />
-            <Text style={styles.labelText}>Touch</Text>
+            {stylus ? <StylusIcon size={small ? 10 : 11} /> : <HandIcon size={small ? 10 : 11} />}
+            <Text style={styles.labelText}>{stylus ? 'Stylus' : 'Touch'}</Text>
           </View>
         )}
       </View>
 
-      {layout === 'Side by side' && controller && (
+      {layout === 'Side by side' && controller && !stylus && (
         <View style={[styles.hints, { left: hints.x, top: hints.y, width: 740 * scale }]} pointerEvents="none">
           <Text style={styles.hint}>View + Menu · Game menu</Text>
           <Text style={styles.hint}>Right stick click · Swap screens</Text>
+        </View>
+      )}
+      {layout === 'Side by side' && controller && stylus && (
+        <View style={[styles.hints, styles.tvHints, { left: hints.x, top: hints.y, width: 740 * scale }]} pointerEvents="none">
+          <Text style={[styles.hint, styles.tvHint]}>Right stick · Stylus</Text>
+          <Text style={[styles.hint, styles.tvHint]}>RT · Tap</Text>
+          <Text style={[styles.hint, styles.tvHint]}>Right stick click · Swap screens</Text>
+          <Text style={[styles.hint, styles.tvHint]}>View + Menu · Game menu</Text>
         </View>
       )}
 
@@ -101,6 +112,16 @@ export function DsScreens({ screens, layout, swapped, capture, controller, onSwa
         </>
       )}
     </View>
+  );
+}
+
+// Stylet (maquette « overrrrhere · Télé »).
+function StylusIcon({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.88)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M4 20l3.5-1 11-11a1.8 1.8 0 0 0-2.5-2.5l-11 11z" />
+      <Path d="M14.5 6.5l3 3" />
+    </Svg>
   );
 }
 
@@ -177,6 +198,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 18,
+  },
+  tvHints: {
+    gap: 22,
+  },
+  tvHint: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.55)',
   },
   hint: {
     color: 'rgba(255,255,255,0.5)',

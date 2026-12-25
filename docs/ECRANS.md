@@ -183,3 +183,62 @@ Disposition SNES (croix, A B X Y, L R, Select, Start) sur les bandes latérales 
 
 ## 8. Marque — `Brand.dc.html`
 Icône, variantes, tailles, mot-symbole, couleurs. Référence visuelle uniquement.
+
+## 9. Cloud
+
+Maquette « overrrrhere · Cloud » validée le 27/11/2026 (13 écrans, avec notes) : https://claude.ai/artifact/3hiE84t8snyi4EGaPAQkqZ. Recherche : `docs/CLOUD_RECHERCHE.md`. Code : `src/cloud/`, allumé par `EXPO_PUBLIC_CLOUD_TEST` dans `eas.json` (`src/cloud/entry.ts`), dans tous les profils depuis le 24/12/2026, production comprise (TestFlight) ; sans cette valeur, ni le code ni les images ne sont dans l'app. **Faits : GeForce NOW (27/11) et Xbox Cloud Gaming (28/11, codé avant d'avoir un Game Pass : à tester).** Différences avec la maquette : pas d'heures restantes (« 11 h 20 left ») ni de place dans la file (« 3 ahead of you ») : Microsoft ne donne ni l'un ni l'autre, seulement un temps d'attente estimé.
+
+### Tuile Cloud (Home)
+Entre Console home et Retro, dans les trois mises en page. Classic : verre clair et nuage avec un petit « play » (pour ne pas le confondre avec le nuage iCloud des jeux rétro). Shelf et Cinema : affiche « Cloud » · « Xbox · GeForce NOW », ciel de nuit et trois petites affiches en éventail, comme sur Retro : les deux jeux Xbox Cloud joués en dernier (sinon les plus populaires) et GeForce NOW. Sans jeu Xbox Cloud : GeForce NOW seul. Fond : ciel de nuit (`assets/images/cloud-fond.jpg`) et grand nuage au trait qui respire (fixe avec Reduce motion). Pastille orange **NEW** à côté du titre jusqu'à la première visite de la page Cloud. Infos : « Xbox Cloud Gaming · GeForce NOW · No console needed ». Hors ligne : atténuée, A → « You're offline ». Pas besoin de compte Microsoft.
+**Manette :** A Open.
+
+### Page Cloud — onglet Xbox Cloud Gaming (premier onglet)
+En haut : « Cloud », LB, les pastilles « Xbox Cloud Gaming » et « GeForce NOW » (elles se touchent aussi), RB, batterie, heure. Trois rangées comme sur une console : **Jump back in** (derniers joués dans le cloud), **Most popular**, **Recently added** (listes publiques de Microsoft), 12 jeux au plus chacune, filtrées sur les jeux jouables du compte (Game Pass ou gratuits). Une rangée vide est retirée ; sans aucune liste, « Cloud games » (de A à Z). La tuile **All cloud games** (quatre carrés) termine la première rangée. Tuiles 128 × 72, 160 × 90 sélectionnée ; la rangée glisse pour garder la sélection visible ; coche blanche sur un jeu épinglé. Fond : l'image du jeu choisi. Titre, puis « genre · éditeur ». Boutons Play et Details ; à droite Y Pin to home / Unpin from home, B Back. En bas, la rangée suivante en aperçu (touchée = on y descend).
+**Manette :** gauche / droite = jeu ; haut / bas = rangée ; A Play (Open sur All cloud games) ; View Details ; Y épingler ; B Back ; LB / RB = onglet.
+**Sans compte Microsoft :** « Xbox games, no console needed » / « Sign in with Microsoft to play from the cloud. GeForce NOW works without it. », A Sign in with Microsoft, RB GeForce NOW, B Back.
+**Compte sans cloud :** « No cloud gaming on this account » / « Cloud hours come with Game Pass. Your Xbox and GeForce NOW still work. », le gamertag, A Go to GeForce NOW, B Go back. Jamais de lien d'achat.
+**Microsoft ne répond pas :** « Xbox Cloud Gaming isn't responding » / « Try again in a moment. GeForce NOW and your retro games still work. », A Try again, B Go back (la liste gardée reste affichée si elle existe).
+
+### All cloud games
+Grille de 5 tuiles (138 × 78), fond flou du jeu choisi. En-tête « All cloud games » / « Game Pass and the games you own », filtres de genre entre LB et RB : All, puis les genres du catalogue de Microsoft les plus fréquents (8 au plus). En bas : titre et « genre · éditeur » du jeu choisi, A Play, Y Pin, B Back.
+
+### Details d'un jeu cloud
+Même mise en page que Game details : image 16:9, nom, « éditeur · genre · Xbox Cloud Gaming », description. A Play, Y Pin, B Back (pas d'Edit tile ni de succès).
+
+### Jeu Xbox Cloud épinglé (Home)
+Son image (Classic) ou son affiche (Shelf, Cinema), étiquette **CLOUD** en bas à gauche (10 pt, gras, fond sombre, comme « NES »). Infos : « Xbox Cloud Gaming · genre · éditeur » (Cinema : étiquette CLOUD au-dessus du titre). A Play, View Details. Hors ligne : atténué ; sans compte Microsoft : Sign in.
+
+### Jeu Xbox Cloud en jeu
+Lancement comme pour la Xbox : image du jeu, Wi-Fi / batterie / manette en haut à droite, « Starting in the cloud », étapes **Finding a server → Server found**, **Waiting in line** (seulement si Microsoft fait patienter : trois points qui pulsent et « About 2 min » quand Microsoft donne une estimation), **Connecting the stream** ; B Cancel. Même lecteur, même manette, mêmes contrôles tactiles que le stream de la console. Menu (View + Menu ou la pastille au logo) : « Xbox Cloud · 42 min · Battery 64% », Resume, Switch game (page Cloud), Touch controls, Back to launcher ; note « Leaving ends the cloud session » (la session est fermée chez Microsoft en partant, et dès que l'app passe en arrière-plan).
+**Problèmes :** « The cloud is full right now » (A Try again, B Go back) ; « No cloud time left this month » / « Your hours come back next month. Your Xbox and retro games still work. » (A Go back, X GeForce NOW) ; « No cloud gaming on this account » ; « Couldn't start in the cloud » / « Microsoft didn't start the game. Try again in a few minutes. » ; « The stream dropped » / « The connection to the cloud was lost. » (A Reconnect, B Back to launcher) ; « Sign in again ». Microsoft ne documente pas ses codes d'erreur : l'app reconnaît les mots de sa réponse ; le détail est dans les journaux (et, en test, en petit en bas de l'écran).
+
+### Page Cloud — onglet GeForce NOW
+Fond : notre visuel vert (`assets/images/gfn-fond.jpg`, jamais le logo de NVIDIA), décalé de 60 pt à droite, qui pulse doucement. Même barre du haut que l'onglet Xbox. « PC GAMES IN THE CLOUD », « GeForce NOW » (40 pt), « Your games from Steam, Epic Games and more, on NVIDIA's servers. », « Your NVIDIA account » · « Controller or touch ». En bas : « To come back during a game: View + Menu or the logo button ».
+**Manette :** A Open GeForce NOW ; Y Pin to home / Unpin from home ; B Back ; LB / RB = onglet.
+
+### GeForce NOW en jeu
+La page play.geforcenow.com en plein écran. L'app lui fait croire qu'elle est « ajoutée à l'écran d'accueil » (sinon NVIDIA bloque sur « Set Up to Play »). Seule la pastille au logo (50 × 30, opacité 0,8), en haut au centre, est à l'app ; View + Menu l'ouvre aussi. Panneau du stream : « GeForce NOW · 18 min · Battery 64% », Resume, Back to launcher, notes « Inside NVIDIA's player » et « Leaving closes GeForce NOW ». Menu ouvert : la page reçoit une manette au repos ; à la reprise, la vraie manette revient quand tous les boutons sont relâchés. B et les autres boutons restent au jeu. Pas de « Connect your controller » par-dessus (NVIDIA a ses propres contrôles tactiles). Micro et caméra toujours refusés. Page impossible à charger : « You're offline » (Go to Retro / Go back). Back to launcher revient là d'où GeForce NOW a été ouvert (page Cloud, sur l'onglet GeForce NOW, ou Home).
+**GeForce NOW épinglé** (Home) : notre visuel vert, « GeForce NOW » en Figtree ExtraBold ; A ouvre directement le jeu.
+**Manette :** View + Menu = menu ; menu ouvert : haut / bas, A, B = reprendre.
+
+### Settings › Cloud
+Section entre Xbox & Remote Play et Retro (huit sections : lignes de 36 pt au lieu de 40). En-tête en deux blocs séparés d'un trait : **Xbox Cloud Gaming**, le gamertag (point vert) ou « Not signed in » (le compte Microsoft de l'app, géré dans Xbox & Remote Play) ; puis **GeForce NOW**, « Signed in on this iPhone » (point vert) ou « Not signed in ». « Signed in » : NVIDIA a été vu connecté (ses requêtes portent l'en-tête « GFNJWT » ; le jeton n'est jamais lu ni gardé par l'app). « Sign out of GeForce NOW » (rouge) tant que la page a laissé des données sur l'iPhone : confirmation « Sign out of GeForce NOW? » / « You'll sign in to NVIDIA again next time. » (Cancel par défaut), puis tout est effacé (cookies, stockage de la page). Reset overrrrhere l'efface aussi, avec la liste des jeux Xbox Cloud gardée pour Home. About : « Not affiliated with Microsoft or NVIDIA. Xbox is a trademark of Microsoft. GeForce NOW is a trademark of NVIDIA. No games included. »
+
+## 10. Télé
+
+Maquette « overrrrhere · Télé » validée par Elhadji le 28/11/2026 (7 écrans, avec notes) : https://claude.ai/artifact/9r7RBqtx7oUvaSFoUymMwk. Recherche et preuve : `docs/TELE_RECHERCHE.md`. Branchements : AirPlay et câble USB-C → HDMI (même « deuxième écran » pour iOS). Sur la télé : **toute l'app**, à la manette, en 852 × 479 (16:9). Validés avec la maquette, en plus des quatre points : l'écran au repos qui s'atténue, le retour automatique sur la télé, le stylet DS / 3DS.
+
+### iPhone au repos (pendant le jeu sur la télé)
+Fond **noir pur** (`#000000`, pixels éteints sur l'OLED). En haut à droite : batterie et heure. Au centre : télé au trait avec le logo dedans, « Playing on TV » (28 pt, 800), puis la façon de revenir : « Stop Screen Mirroring to play here » (AirPlay) ou « Unplug the cable to play here » (câble ; une seule phrase si iOS ne permet pas de les distinguer à coup sûr). **Après 10 s** : tout passe à 34 % d'opacité, batterie et heure descendent sous le titre (« 21:04 · 78% »), et le bloc glisse très lentement (40 s par aller-retour) pour ne pas marquer l'écran ; un toucher rallume. La luminosité de l'iPhone n'est pas modifiée. Pas de contrôles tactiles, pas de second écran DS (options B et C écartées).
+
+### Sans manette
+- **Télé** : le jeu se met en pause. Image du jeu floue et sombre, pastille « Game paused » en haut à gauche, heure à droite ; manette au trait avec le point vert qui pulse ; « Connect your controller » / « Your game picks up right where you left it » ; en bas « No controller? Your iPhone can take over. ». Hors d'un jeu : même écran sans la pastille.
+- **iPhone** : manette barrée (trait rouge `#FF8A73`), « No controller » / « Turn one on to keep playing on the TV », pilule blanche « Play on iPhone » (au toucher, sans glyphe A). Elle ramène l'app sur le téléphone avec les contrôles tactiles ; la télé recopie alors l'iPhone. **Dès qu'une manette se connecte, l'app repasse sur la télé toute seule.**
+
+### DS et 3DS sur la télé
+**Côte à côte** par défaut sur la télé (Stacked et Focus restent au choix dans DS options / 3DS options). Mêmes places que sur l'iPhone (DS 364 × 273, 3DS 400 × 240 et 320 × 240), centrées dans la hauteur de la télé (852 × 479). L'étiquette « Touch » devient **« Stylus »** (icône de stylet). **Stylet au stick droit** : un rond de 18 pt (contour blanc 2 pt, fond blanc 25 %, liseré sombre) sur l'écran du bas ; **RT touche** (tenu = glisser), petit cercle qui s'élargit à chaque toucher ; le rond s'efface après 2 s sans bouger ; vitesse progressive, jusqu'à un écran entier par seconde stick à fond. Dessiné par le module natif (`RetroView.swift`, prop `stylus`). Sur 3DS, le stick C et ZR sont donc perdus sur la télé (quelques jeux New 3DS). Rappels sous les écrans (12 pt) : « Right stick · Stylus », « RT · Tap », « Right stick click · Swap screens », « View + Menu · Game menu ».
+
+### Wii sur la télé
+Un jeu réglé sur **Touch** vise au **stick droit** sur la télé, avec la notice « Pointer · Right stick » / « Touch works on the iPhone only » ; le réglage du jeu ne change pas (Touch revient sur l'iPhone). Wii options sur la télé : Pointer ne propose que Right stick et Gyro + right stick, phrase « Touch works on the iPhone only. » en bas du panneau. Gyro + right stick reste possible (en AirPlay, l'iPhone est dans la manette ; avec le câble, il faut une manette Bluetooth et l'iPhone reste posé).
+
+**À vérifier au moment du code** : melonDS et Azahar ont-ils déjà un mode « pointeur au stick » (options du cœur) ; iOS dit-il de façon sûre AirPlay ou câble (sortie du son) ; manette Bluetooth et câble HDMI ensemble (quand Elhadji aura l'adaptateur).

@@ -204,6 +204,10 @@ public class RetroModule: Module {
       Prop("dualScreen") { (view: RetroView, values: [Double]?) in
         view.setDualScreen(values)
       }
+      // Télé : stylet DS / 3DS au stick droit, RT touche (maquette « overrrrhere · Télé »).
+      Prop("stylus") { (view: RetroView, on: Bool?) in
+        view.setStylus(on ?? false)
+      }
     }
   }
 }

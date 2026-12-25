@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import GameController
+import WebKit
 
 // Lit la manette avec le framework GameController d'Apple
 // et envoie chaque changement au JavaScript.
@@ -11,11 +12,26 @@ public class ManetteModule: Module {
   public func definition() -> ModuleDefinition {
     Name("Manette")
 
-    Events("onConnectionChange", "onButton", "onStick", "onTrigger")
+    Events("onConnectionChange", "onButton", "onStick", "onTrigger", "onTvChange")
 
     OnCreate {
       DispatchQueue.main.async { self.startListening() }
+      TvDisplay.shared.onChange = { [weak self] state in self?.sendEvent("onTvChange", state) }
     }
+
+    // Télé (TvDisplay.swift) : allumée par le JavaScript, selon EXPO_PUBLIC_TV_TEST (src/tv.ts).
+    AsyncFunction("setTvEnabled") { (on: Bool) in
+      TvDisplay.shared.setEnabled(on)
+    }.runOnQueue(.main)
+
+    AsyncFunction("getTv") { () -> [String: Any] in
+      TvDisplay.shared.state()
+    }.runOnQueue(.main)
+
+    // Heure de l'écran au repos de l'iPhone (TvRest.swift) : réglage Appearance › 24-hour clock.
+    AsyncFunction("setTvClock24") { (on: Bool) in
+      TvDisplay.shared.clock24 = on
+    }.runOnQueue(.main)
 
     OnDestroy {
       self.observers.forEach { NotificationCenter.default.removeObserver($0) }
@@ -28,6 +44,32 @@ public class ManetteModule: Module {
       if Thread.isMainThread { return self.connectionState(excluding: nil) }
       return DispatchQueue.main.sync { self.connectionState(excluding: nil) }
     }
+
+    // ---------- Données des pages web (GeForce NOW) ----------
+    // La seule page web de l'app est le lecteur de NVIDIA. Ces deux fonctions servent à Settings › Cloud
+    // (« Sign out of GeForce NOW ») et à Reset overrrrhere.
+
+    // Noms des sites qui ont laissé des données sur l'iPhone (ex. « geforcenow.com », « nvidia.com »).
+    AsyncFunction("webDataSites") { (promise: Promise) in
+      WKWebsiteDataStore.default().fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+        promise.resolve(records.map { $0.displayName })
+      }
+    }.runOnQueue(.main)
+
+    // Efface tout : cookies, stockage local, cache. Déconnecte donc de NVIDIA (et du compte Google, Apple ou
+    // autre utilisé pour s'y connecter). Aussi les cookies NVIDIA copiés hors de la page par les premiers builds de test.
+    AsyncFunction("clearWebData") { (promise: Promise) in
+      WKWebsiteDataStore.default().removeData(
+        ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+        modifiedSince: Date(timeIntervalSince1970: 0)
+      ) {
+        let jar = HTTPCookieStorage.shared
+        for cookie in jar.cookies ?? [] where cookie.domain.contains("nvidia") || cookie.domain.contains("geforce") {
+          jar.deleteCookie(cookie)
+        }
+        promise.resolve(nil)
+      }
+    }.runOnQueue(.main)
   }
 
   private func startListening() {
@@ -84,11 +126,13 @@ public class ManetteModule: Module {
     }
 
     // Gâchettes progressives (0 à 1), en plus de l'appui simple envoyé par onButton.
-    pad.leftTrigger.valueChangedHandler = { [weak self] _, value, _ in
-      self?.sendTrigger("LT", value)
-    }
-    pad.rightTrigger.valueChangedHandler = { [weak self] _, value, _ in
-      self?.sendTrigger("RT", value)
+    // Lues par le gestionnaire de la manette entière, pas par celui de chaque gâchette : la fenêtre web
+    // (GeForce NOW) installe son propre « valueChangedHandler » sur chaque bouton et ne rend jamais le nôtre
+    // (WebKit, GameControllerGamepad.mm, vérifié le 27/11/2026). Celui de la manette entière, WebKit n'y touche pas.
+    // sendTrigger n'envoie rien si la valeur n'a pas changé.
+    pad.valueChangedHandler = { [weak self] gamepad, _ in
+      self?.sendTrigger("LT", gamepad.leftTrigger.value)
+      self?.sendTrigger("RT", gamepad.rightTrigger.value)
     }
   }
 

@@ -29,6 +29,7 @@ export function WiiOptionsMenu(props: {
   profile: WiiProfile;
   auto: boolean; // profil choisi automatiquement (« · Auto »)
   pointer: WiiPointer;
+  tv?: boolean; // sur la télé : pas de « Touch » (maquette « overrrrhere · Télé », Télé · Wii options)
   speed: WiiPointerSpeed;
   selected: number;
   onSelect: (i: number) => void;
@@ -88,6 +89,7 @@ export function WiiOptionsMenu(props: {
       </View>
       <View style={{ flexGrow: 1 }} />
       <Text style={styles.hint}>{pointerHint(props.profile, props.pointer)}</Text>
+      {props.tv && !noPointer && <Text style={[styles.hint, { marginTop: -6 }]}>Touch works on the iPhone only.</Text>}
       <View style={styles.hints}>
         <ButtonHint glyph="A" label="Change" onPress={() => props.onRun(props.selected)} />
         <ButtonHint glyph="B" label="Back" onPress={props.onBack} />
@@ -160,7 +162,9 @@ export function WiiNotices(props: {
   started: boolean;
   firstLaunch: boolean;
   chosen: WiiProfile | null;
-  pointer: WiiPointer | null;
+  pointer: WiiPointer | null; // pointeur du lancement (notice du début de partie)
+  current?: WiiPointer; // pointeur actuel (titre de la notice)
+  tvAims?: boolean; // télé : le jeu réglé sur Touch vise au stick droit
   recentered: number; // change à chaque recentrage
   edge: string | null;
   box: Box;
@@ -185,6 +189,20 @@ export function WiiNotices(props: {
     return () => timers.forEach(clearTimeout);
   }, [props.started, props.chosen, props.pointer, props.firstLaunch]);
 
+  // Télé branchée en pleine partie sur un jeu réglé sur Touch : la notice « Pointer · Right stick » revient, 3 s.
+  const tvShown = useRef(props.tvAims ?? false);
+  useEffect(() => {
+    if (!props.tvAims) {
+      tvShown.current = false;
+      return;
+    }
+    if (!props.started || tvShown.current) return;
+    tvShown.current = true;
+    setTop('pointer');
+    const timer = setTimeout(() => setTop(null), 3000);
+    return () => clearTimeout(timer);
+  }, [props.tvAims, props.started]);
+
   useEffect(() => {
     if (props.recentered === 0) return;
     setRing(true);
@@ -202,8 +220,12 @@ export function WiiNotices(props: {
         </View>
       ) : top === 'controls' && props.chosen ? (
         <Notice icon="controller" title={`Controls: ${props.chosen}`} detail="Chosen for this game · Change it in the menu" />
-      ) : top === 'pointer' && props.pointer ? (
-        <Notice icon="pointer" title={`Pointer · ${props.pointer}`} detail="Click the right stick to recenter" />
+      ) : top === 'pointer' && (props.current ?? props.pointer) ? (
+        <Notice
+          icon="pointer"
+          title={`Pointer · ${props.current ?? props.pointer}`}
+          detail={props.tvAims ? 'Touch works on the iPhone only' : 'Click the right stick to recenter'}
+        />
       ) : null}
       {props.edge && <OffScreen edge={props.edge} box={box} />}
       {bottom && (

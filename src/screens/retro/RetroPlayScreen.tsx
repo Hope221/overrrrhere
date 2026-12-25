@@ -29,6 +29,7 @@ import { SystemId, systemById } from '../../retro/systems';
 import { WII_POINTERS, WII_PROFILES, WII_SPEEDS, WiiPointer, WiiPointerSpeed, WiiProfile, autoWiiProfile, usesPointer, wiiGameBox, wiiOptions } from '../../retro/wii';
 import { RETRO_RESOLUTIONS, RetroResolution, useSettings } from '../../settings';
 import { TouchMode, setSessionTouchMode, useTouchControlsVisible, useTouchMode } from '../../touch';
+import { useOnTv } from '../../tv';
 import { ButtonHint, Toggle } from '../../ui/components';
 import { useBattery, useController } from '../../ui/device';
 import { ControllerIcon, DsOptionsIcon, FastForwardIcon, HomeIcon, LoadStateIcon, PlayIcon, ResolutionIcon, SaveStateIcon, TouchMenuIcon } from '../../ui/icons';
@@ -102,6 +103,10 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
   const controller = useController();
   const touchMode = useTouchMode();
   const touchVisible = useTouchControlsVisible();
+  // Sur la télé (maquette « overrrrhere · Télé ») : sans manette, le jeu se met en pause sous « Connect your
+  // controller » (posé par Root) ; DS / 3DS : stylet au stick droit ; Wii : « Touch » vise au stick droit.
+  const onTv = useOnTv();
+  const tvPaused = onTv && !controller.connected;
   const [menu, setMenu] = useState<Menu>(null);
   const [fast, setFast] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -132,7 +137,12 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
   const rom = romPath(game);
   const autoProfile = useMemo(() => (wii ? autoWiiProfile(Retro.discGameId(rom)) : null), [wii, rom]);
   const wiiProfile: WiiProfile | null = wii ? game.wii?.profile ?? autoProfile : null;
-  const wiiPointer: WiiPointer = game.wii?.pointer ?? 'Right stick';
+  // Wii : la télé ne se touche pas, « Touch » y vise au stick droit ; le réglage du jeu ne change pas (Touch revient
+  // sur l'iPhone).
+  const wiiPointerSaved: WiiPointer = game.wii?.pointer ?? 'Right stick';
+  const wiiPointer: WiiPointer = onTv && wiiPointerSaved === 'Touch' ? 'Right stick' : wiiPointerSaved;
+  const tvAims = onTv && wiiPointerSaved === 'Touch' && wiiProfile !== null && usesPointer(wiiProfile);
+  const wiiPointers = onTv ? WII_POINTERS.filter((p) => p !== 'Touch') : WII_POINTERS;
   const wiiSpeed: WiiPointerSpeed = game.wii?.speed ?? 'Medium';
   // Résolution interne (maquette du 06/10/2026) : Wii, GameCube et 3DS ; celle choisie pour ce jeu dans le menu,
   // sinon celle de Settings › Retro. Wii et GameCube : changée en pleine partie (prop resolution) ; 3DS : au prochain
@@ -208,7 +218,7 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
   useEffect(() => () => setSessionTouchMode(null), []);
 
   // « Played here » : temps de jeu réel (hors menu), compté en quittant ou en ouvrant le menu.
-  const running = startedAt !== null && menu === null && !error;
+  const running = startedAt !== null && menu === null && !error && !tvPaused;
   useEffect(() => {
     if (!running) return;
     playSince.current = Date.now();
@@ -303,7 +313,7 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
   function runWii(row: number) {
     if (!wiiProfile) return;
     if (row === 0) setWiiChoice(game.id, { profile: nextProfile(wiiProfile) });
-    if (row === 1 && usesPointer(wiiProfile)) setWiiChoice(game.id, { pointer: WII_POINTERS[(WII_POINTERS.indexOf(wiiPointer) + 1) % WII_POINTERS.length] });
+    if (row === 1 && usesPointer(wiiProfile)) setWiiChoice(game.id, { pointer: wiiPointers[(wiiPointers.indexOf(wiiPointer) + 1) % wiiPointers.length] });
     if (row === 2) setWiiChoice(game.id, { speed: WII_SPEEDS[(WII_SPEEDS.indexOf(wiiSpeed) + 1) % WII_SPEEDS.length] });
     if (row === 3) Retro.recenterWiiPointer();
     if (row === 4) {
@@ -371,7 +381,7 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
         sramPath={nativePath(sramFile(game))}
         startStatePath={slot ? nativePath(stateFile(game, slot)) : null}
         autoSave={autoSave}
-        paused={menu !== null && !blowing} // souffle : le jeu tourne le temps de l'appui sur A
+        paused={(menu !== null && !blowing) || tvPaused} // souffle : le jeu tourne le temps de l'appui sur A
         fastForward={fast}
         screenMode={settings.retroScreen}
         fillScreen={settings.retroSize === 'Fill screen'}
@@ -381,6 +391,7 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
         gameCubeOptions={gameCubeOptions}
         resolution={game.system === '3ds' ? launchScale : scale}
         dualScreen={screens ? dualScreenProp(screens) : null}
+        stylus={onTv && dual !== null} // télé : stylet au stick droit, RT touche (TvDS / Tv3DS de la maquette)
         onStart={() => {
           setStartedAt(Date.now());
           markPlayed(game.id);
@@ -401,6 +412,7 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
           swapped={swapped}
           capture={!touchVisible} // avec les contrôles tactiles, c'est TouchRetro qui reçoit le doigt
           controller={controller.connected}
+          stylus={onTv}
           onSwap={() => setSwapped((s) => !s)}
         />
       )}
@@ -411,6 +423,8 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
           firstLaunch={notices.firstLaunch}
           chosen={notices.chosen}
           pointer={notices.pointer}
+          current={wiiPointer}
+          tvAims={tvAims}
           recentered={recentered}
           edge={menu ? null : edge}
           box={wiiImage}
@@ -447,6 +461,7 @@ function RetroGame({ game, slot, onExit }: { game: RetroGameInfo; slot: SlotId |
                   profile={wiiProfile}
                   auto={!game.wii?.profile}
                   pointer={wiiPointer}
+                  tv={onTv}
                   speed={wiiSpeed}
                   selected={menu.selected}
                   onSelect={(selected) => setMenu({ ...menu, selected })}
